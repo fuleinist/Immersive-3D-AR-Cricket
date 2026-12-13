@@ -139,7 +139,7 @@ export const MIN_VISIBILITY = 0.45;
 /** Webcam latency compensation (issue #14). Capture, pose inference and the
  *  smoothing filter put roughly 85-100 ms between the player's hands and the
  *  published bat. The collider looks LATENCY_COMP_S ahead of the published bat
- *  along its last frame delta, so a swing that looks timed still connects. */
+ *  along its recent velocity, so a swing that looks timed still connects. */
 export const LATENCY_COMP_S = 0.055;
 /** The lookahead never moves a bat point more than this, so a stray frame
  *  delta cannot throw the blade across the crease. */
@@ -150,6 +150,11 @@ export const MIN_EXTRAP_SWING_BLEND = 0.35;
 /** The lookahead only applies while the ball is in the crease-crossing window. */
 export const EXTRAP_Z_MIN = -0.6;
 export const EXTRAP_Z_MAX = 1.4;
+/** The lookahead velocity is read off the last POSE_HISTORY_SLOTS published
+ *  samples (about 66 ms), not the last frame alone, so one jumpy frame does not
+ *  throw the extrapolated blade. */
+export const POSE_HISTORY_SLOTS = 4;
+const HISTORY_STRIDE = 7; // timestamp ms, grip xyz, toe xyz
 
 /* ------------------------------------------------------- small vector math */
 
@@ -370,6 +375,10 @@ export function createSweptBatCollider(): SweptBatCollider {
   const extGrip = { x: 0, y: 0, z: 0 };
   const extToe = { x: 0, y: 0, z: 0 };
   const extImpact = createImpactResult();
+  // Preallocated ring of the last POSE_HISTORY_SLOTS published samples.
+  const history = new Float64Array(POSE_HISTORY_SLOTS * HISTORY_STRIDE);
+  let historyCount = 0;
+  let historyNext = 0;
   let lastTimestampMs = -1;
   let hasBaseline = false;
 
@@ -384,12 +393,16 @@ export function createSweptBatCollider(): SweptBatCollider {
       collider.havePrev = false;
       lastTimestampMs = -1;
       hasBaseline = false;
+      historyCount = 0;
+      historyNext = 0;
     },
 
     beginFrame(visibility: number, timestampMs: number): boolean {
       if (!Number.isFinite(timestampMs)) {
         collider.havePrev = false;
         hasBaseline = false;
+        historyCount = 0;
+        historyNext = 0;
         return false;
       }
       const stalled = hasBaseline && timestampMs - lastTimestampMs > POSE_STALL_MS;
@@ -398,6 +411,8 @@ export function createSweptBatCollider(): SweptBatCollider {
         // them, become the new baseline for the next frame.
         collider.havePrev = false;
         hasBaseline = true;
+        historyCount = 0;
+        historyNext = 0;
       } else {
         // Called before the sample is written for this frame, so the sample still
         // holds the previous frame's points: those are the sweep's start.
@@ -408,6 +423,15 @@ export function createSweptBatCollider(): SweptBatCollider {
         prevToe.y = sample.toeWorld.y;
         prevToe.z = sample.toeWorld.z;
         collider.havePrev = true;
+        // Keep the sample being replaced, once per pose timestamp.
+        if (timestampMs > lastTimestampMs) {
+          const o = historyNext * HISTORY_STRIDE;
+          history[o] = lastTimestampMs;
+          history[o + 1] = prevGrip.x; history[o + 2] = prevGrip.y; history[o + 3] = prevGrip.z;
+          history[o + 4] = prevToe.x; history[o + 5] = prevToe.y; history[o + 6] = prevToe.z;
+          historyNext = (historyNext + 1) % POSE_HISTORY_SLOTS;
+          if (historyCount < POSE_HISTORY_SLOTS) historyCount++;
+        }
       }
 
       sample.timestampMs = timestampMs;
@@ -457,16 +481,30 @@ export function createSweptBatCollider(): SweptBatCollider {
       }
 
       // Latency lookahead: the published bat is ~85 ms old, so also sweep the
-      // same frame with the blade moved ahead along its last frame delta (by
+      // same frame with the blade moved ahead along its recent velocity (by
       // LATENCY_COMP_S, at most MAX_EXTRAP_M). The better contact of the two wins.
       if (
         collider.swingBlend > MIN_EXTRAP_SWING_BLEND &&
         ballCentre.z >= EXTRAP_Z_MIN &&
         ballCentre.z <= EXTRAP_Z_MAX
       ) {
-        const scale = LATENCY_COMP_S / Math.max(dtSeconds, MIN_STEP_SECONDS);
-        extGrip.x = gripDelta.x * scale; extGrip.y = gripDelta.y * scale; extGrip.z = gripDelta.z * scale;
-        extToe.x = toeDelta.x * scale; extToe.y = toeDelta.y * scale; extToe.z = toeDelta.z * scale;
+        // Velocity over the history: oldest kept sample to the current one. With
+        // no usable span (first frames, repeated timestamps) use the last frame delta.
+        const oldest = historyCount < POSE_HISTORY_SLOTS ? 0 : historyNext * HISTORY_STRIDE;
+        const spanS = historyCount > 0 ? (sample.timestampMs - history[oldest]) / 1000 : 0;
+        if (spanS >= MIN_STEP_SECONDS) {
+          const scale = LATENCY_COMP_S / spanS;
+          extGrip.x = (sample.gripWorld.x - history[oldest + 1]) * scale;
+          extGrip.y = (sample.gripWorld.y - history[oldest + 2]) * scale;
+          extGrip.z = (sample.gripWorld.z - history[oldest + 3]) * scale;
+          extToe.x = (sample.toeWorld.x - history[oldest + 4]) * scale;
+          extToe.y = (sample.toeWorld.y - history[oldest + 5]) * scale;
+          extToe.z = (sample.toeWorld.z - history[oldest + 6]) * scale;
+        } else {
+          const scale = LATENCY_COMP_S / Math.max(dtSeconds, MIN_STEP_SECONDS);
+          extGrip.x = gripDelta.x * scale; extGrip.y = gripDelta.y * scale; extGrip.z = gripDelta.z * scale;
+          extToe.x = toeDelta.x * scale; extToe.y = toeDelta.y * scale; extToe.z = toeDelta.z * scale;
+        }
         const reach = Math.max(
           Math.sqrt(extGrip.x * extGrip.x + extGrip.y * extGrip.y + extGrip.z * extGrip.z),
           Math.sqrt(extToe.x * extToe.x + extToe.y * extToe.y + extToe.z * extToe.z),

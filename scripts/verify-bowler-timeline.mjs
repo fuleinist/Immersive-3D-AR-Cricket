@@ -72,6 +72,7 @@ const {
 
 const {
   LATENCY_COMP_S, MAX_EXTRAP_M, MIN_EXTRAP_SWING_BLEND, EXTRAP_Z_MIN, EXTRAP_Z_MAX,
+  POSE_HISTORY_SLOTS,
   createSweptBatCollider, createImpactResult, createVec3,
 } = phys;
 
@@ -459,6 +460,44 @@ report('the lookahead only runs while the ball is in z = [-0.6, 1.4]', () => {
   assert.equal(trial(0.05), true, 'inside the window the lookahead connects');
   assert.equal(trial(-3), false, 'the same swing outside the window does not');
   assert.equal(trial(2.5), false, 'nor past the stumps');
+});
+
+report('the pose history is a 4-slot ring', () => {
+  assert.equal(POSE_HISTORY_SLOTS, 4);
+});
+
+report('one jumpy frame does not drive the lookahead: velocity comes from the pose history', () => {
+  // The bat sits 0.2 m off the ball's line for three frames, then one frame jumps
+  // 0.04 m. Read off that last frame alone it looks like 2.4 m/s and the 55 ms
+  // lookahead (0.13 m) reaches the ball. Over the history it is 0.04 m in 3 frames.
+  const trial = (jump) => {
+    const collider = createSweptBatCollider();
+    collider.swingBlend = 0.8;
+    const out = createImpactResult();
+    for (let k = 0; k < 3; k++) {
+      collider.beginFrame(0.95, k * 16.7);
+      writeBat(collider.sample, -0.2, 0.9, BAT_PLANE_Z);
+    }
+    collider.beginFrame(0.95, 3 * 16.7);
+    writeBat(collider.sample, -0.2 + jump, 0.9, BAT_PLANE_Z);
+    const ballPos = { x: 0, y: 0.6, z: BAT_PLANE_Z + 0.2 };
+    const ballVel = { x: 0, y: 0, z: LEE_MS };
+    return collider.test(DT, ballPos, ballVel, BALL_R, BAT_HALF_W, BAT_HALF_T, out);
+  };
+  assert.equal(trial(0.04), false, 'a single-frame jump is not a swing');
+});
+
+report('a steady swing still connects off the history: 3.5 m/s over four frames', () => {
+  const collider = createSweptBatCollider();
+  collider.swingBlend = 0.8;
+  const out = createImpactResult();
+  for (let k = 0; k < 4; k++) {
+    collider.beginFrame(0.95, k * 16.7);
+    writeBat(collider.sample, -0.21 + SWING_VX * DT * k, 0.9, BAT_PLANE_Z);
+  }
+  const ballPos = { x: 0, y: 0.6, z: BAT_PLANE_Z + 0.2 };
+  const ballVel = { x: 0, y: 0, z: LEE_MS };
+  assert.equal(collider.test(DT, ballPos, ballVel, BALL_R, BAT_HALF_W, BAT_HALF_T, out), true);
 });
 
 report('with the lookahead off the collider is the one verify:physics already checks', () => {
