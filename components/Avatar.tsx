@@ -1,4 +1,4 @@
-import React, { useRef, useMemo, useEffect } from 'react';
+import React, { useRef, useMemo, useEffect, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useBox } from '@react-three/cannon';
 import * as THREE from 'three';
@@ -7,6 +7,12 @@ import { BatTransformSolver, type BatJoints } from '../services/batTransform';
 import { BatFollowThrough } from '../services/batFollowThrough';
 import { BatFrameState, CREASE_Z, BAT_BLADE_FRACTION } from '../services/shotPhysics';
 import { lateralBaseFor } from '../services/creaseCalibration';
+import { isSkinnedAvatarEnabled, type AvatarJoints } from '../services/ossosCharacter';
+import { OssosAvatar, type OssosAvatarHandle } from './OssosAvatar';
+
+/** Opt-in skinned GLB body (issue #11, phase 2): `?avatar=gltf`. Read once. */
+const SKINNED_AVATAR = typeof window !== 'undefined' && isSkinnedAvatarEnabled(window.location.search);
+const SKINNED_AVATAR_URL = '/models/cricket-player.glb';
 
 interface AvatarProps {
   landmarks: React.MutableRefObject<PoseLandmarkFrame | null>;
@@ -82,6 +88,9 @@ export const Avatar: React.FC<AvatarProps> = ({
   const rShinRef = useRef<THREE.Mesh>(null);
   const visualBatRef = useRef<THREE.Group>(null);
   const batSpringRef = useRef<THREE.Group>(null);
+  const ossosRef = useRef<OssosAvatarHandle>(null);
+  // The procedural body stays until the skinned model has loaded (or for good if it fails).
+  const [skinReady, setSkinReady] = useState(false);
 
   // Bat physics dimensions
   const batWidth = gameMode === GameMode.EASY ? 0.35 : 0.12;
@@ -128,6 +137,16 @@ export const Avatar: React.FC<AvatarProps> = ({
     samplePoint: new THREE.Vector3(),
     springQuat: new THREE.Quaternion(),
   }), []);
+  // The same smoothed scratch joints, in the shape the skinned avatar reads.
+  const skinJoints = useMemo<AvatarJoints>(() => ({
+    nose: scratch.headPos,
+    lShoulder: scratch.lShoulder, rShoulder: scratch.rShoulder,
+    lElbow: scratch.lElbow, rElbow: scratch.rElbow,
+    lWrist: scratch.lWrist, rWrist: scratch.rWrist,
+    lHip: scratch.lHip, rHip: scratch.rHip,
+    lKnee: scratch.lKnee, rKnee: scratch.rKnee,
+    lAnkle: scratch.lAnkle, rAnkle: scratch.rAnkle,
+  }), [scratch]);
 
   // Grip-anchored bat solver. The bat is a rigid extension of the arm:
   // its transform is solved fresh EVERY render frame from the same
@@ -272,6 +291,7 @@ export const Avatar: React.FC<AvatarProps> = ({
     poseJoint('rAnkle', rAnkle, 0.05);
     poseJoint('midShoulder', midShoulder, 0.06);
     poseJoint('midHip', midHip, 0.07);
+    ossosRef.current?.update(skinJoints, size);
 
     // Grip-anchored bat transform: hang the bat off the SELECTED wrist
     // (right/left per stance), blade held against the arm's two-segment
@@ -380,23 +400,37 @@ export const Avatar: React.FC<AvatarProps> = ({
 
   return (
     <group ref={rootRef} position={[lateralBase + positionOffset.x, 1.0 * size + positionOffset.y, creaseZ]} rotation={[0, Math.PI, 0]}>
-      <mesh ref={headRef} castShadow><sphereGeometry args={[0.095 * size, 24, 24]} />{bodyMat}</mesh>
-      <mesh ref={torsoRef} castShadow><boxGeometry args={[1, 1, 0.8]} />{bodyMat}</mesh>
-      <mesh ref={lUpperArmRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
-      <mesh ref={lForearmRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
-      <mesh ref={rUpperArmRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
-      <mesh ref={rForearmRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
-      <mesh ref={lThighRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
-      <mesh ref={lShinRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
-      <mesh ref={rThighRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
-      <mesh ref={rShinRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
+      {SKINNED_AVATAR && (
+        <OssosAvatar
+          ref={ossosRef}
+          url={SKINNED_AVATAR_URL}
+          size={size}
+          onReady={() => setSkinReady(true)}
+          onError={(message) => console.warn('Skinned avatar unavailable, keeping the procedural body:', message)}
+        />
+      )}
 
-      {jointKeys.map(k => (
-        <mesh key={k} ref={el => jointsRef.current[k] = el} castShadow>
-          <sphereGeometry args={[1, 16, 16]} />
-          {k.includes('Wrist') ? gloveMat : jointMat}
-        </mesh>
-      ))}
+      {!skinReady && (
+        <>
+        <mesh ref={headRef} castShadow><sphereGeometry args={[0.095 * size, 24, 24]} />{bodyMat}</mesh>
+        <mesh ref={torsoRef} castShadow><boxGeometry args={[1, 1, 0.8]} />{bodyMat}</mesh>
+        <mesh ref={lUpperArmRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
+        <mesh ref={lForearmRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
+        <mesh ref={rUpperArmRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
+        <mesh ref={rForearmRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
+        <mesh ref={lThighRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
+        <mesh ref={lShinRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
+        <mesh ref={rThighRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
+        <mesh ref={rShinRef} castShadow><cylinderGeometry args={[1, 1, 1, 12]} />{bodyMat}</mesh>
+
+        {jointKeys.map(k => (
+          <mesh key={k} ref={el => jointsRef.current[k] = el} castShadow>
+            <sphereGeometry args={[1, 16, 16]} />
+            {k.includes('Wrist') ? gloveMat : jointMat}
+          </mesh>
+        ))}
+        </>
+      )}
 
       <group ref={visualBatRef}>
         <group ref={batSpringRef}>
