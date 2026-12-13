@@ -6,6 +6,7 @@ import { Avatar } from './Avatar';
 import { Ball } from './Ball';
 import { BallTrail } from './BallTrail';
 import { CricketGround } from './CricketGround';
+import { CreaseGuardZone } from './CreaseGuardZone';
 import { Fielders } from './Fielders';
 import { Bowler } from './Bowler';
 import { PitchTargetRing } from './PitchTargetRing';
@@ -211,6 +212,10 @@ export const Scene: React.FC<SceneProps> = ({
       {gameState === GameState.BATTING && gameMode === GameMode.EASY && (
         <PitchTargetRing clock={bowlerClock} delivery={delivery} />
       )}
+
+      {/* Calibration only: crease guard target, amber -> emerald when the
+          bat blade is inside the guard corridor. */}
+      {gameState === GameState.MENU && <CreaseGuardZone batFrame={batFrame} />}
 
       {/* Visual-only fielders for the current delivery preset. Outside Physics:
           fielding is resolved by services/fieldingSim.ts, so no rigid bodies

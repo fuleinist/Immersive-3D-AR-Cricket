@@ -3,6 +3,8 @@ import { WebcamPose } from './components/WebcamPose';
 import { Scene } from './components/Scene';
 import { ResultCard } from './components/ResultCard';
 import { CommentaryOverlay } from './components/CommentaryOverlay';
+import { CalibrationOverlay } from './components/CalibrationOverlay';
+import { Scorebug } from './components/Scorebug';
 import { GitHubLink } from './components/GitHubLink';
 import { GameState, GameMode, Landmark, PoseLandmarkFrame, PoseResults, ShotResult, GameStats, Stance, BallRecord, AiCoachingNote, TrackingMode, ResolvedTrackingMode } from './types';
 import { FAMOUS_DELIVERIES } from './data/famousDeliveries';
@@ -12,6 +14,7 @@ import { runsForResult, type ShotOutcomeDetail } from './services/shotOutcome';
 import { startAmbient, stopAmbient } from './services/ambientAudio';
 import { sampleFrame, detectTrackingMode, adaptSeatedLandmarks, MODE_WINDOW_FRAMES, FrameSample } from './services/trackingMode';
 import { LateralRootTracker } from './services/lateralTracking';
+import { CreaseCalibrator, type CreaseCalibration } from './services/creaseCalibration';
 import {
   LandmarkSmoother,
   IMAGE_SPACE_SMOOTHING,
@@ -81,6 +84,11 @@ const App: React.FC = () => {
   const [avatarSize, setAvatarSize] = useState<number>(0.8);
   const [avatarOffsetX, setAvatarOffsetX] = useState<number>(0);
   const [avatarOffsetY, setAvatarOffsetY] = useState<number>(0);
+  // Guard-hold calibrator (services/creaseCalibration.ts). It fills in the
+  // three values above from the player's batting guard; touching a manual
+  // slider takes over and the calibrator stops writing them.
+  const [calibrator] = useState(() => new CreaseCalibrator());
+  const manualTunedRef = useRef(false);
 
   const [stats, setStats] = useState<GameStats>({
     score: 0,
@@ -121,8 +129,10 @@ const App: React.FC = () => {
   const activeModeRef = useRef<ResolvedTrackingMode>(TrackingMode.STANDING);
   const trackingModeRef = useRef<TrackingMode>(trackingMode);
   const gameStateRef = useRef<GameState>(gameState);
+  const stanceRef = useRef<Stance>(stance);
 
   useEffect(() => { trackingModeRef.current = trackingMode; }, [trackingMode]);
+  useEffect(() => { stanceRef.current = stance; }, [stance]);
   useEffect(() => { gameStateRef.current = gameState; }, [gameState]);
 
   // Ambient crowd noise loops only while an innings is live; it starts from
@@ -136,6 +146,8 @@ const App: React.FC = () => {
   // re-center wherever the player currently is (startGame does the same for
   // a new session). No-ops until the first pose frame creates the tracker.
   useEffect(() => { lateralTrackerRef.current?.calibrate(); }, [stance]);
+  // The measured grip wrist belongs to the other hand after a stance switch.
+  useEffect(() => { calibrator.reset(); }, [stance, calibrator]);
   useEffect(() => {
     lateralTrackerRef.current?.setMode(activeMode);
     lateralTrackerRef.current?.calibrate();
@@ -235,7 +247,27 @@ const App: React.FC = () => {
     // Stamp the pose clock on the emitted frame so the renderer can tell
     // genuinely new pose data from re-reads of the same landmarks.
     if (poseLandmarksRef.current) poseLandmarksRef.current.timeMs = now;
+
+    // Menu only: watch the batting guard (avatar-space landmarks, so seated
+    // players are measured after the same adaptation the avatar sees).
+    if (gameStateRef.current === GameState.MENU) {
+      const emitted = poseLandmarksRef.current;
+      calibrator.update(emitted && emitted.space === 'world' ? emitted.landmarks : null, stanceRef.current, dtPose);
+    }
+  }, [calibrator]);
+
+  const applyCalibration = useCallback((r: CreaseCalibration) => {
+    if (manualTunedRef.current) return;
+    // Rounded so a steady guard settles instead of re-rendering on float noise.
+    setAvatarSize(Math.round(r.size * 100) / 100);
+    setAvatarOffsetX(Math.round(r.offsetX * 100) / 100);
+    setAvatarOffsetY(Math.round(r.offsetY * 100) / 100);
   }, []);
+
+  const tuneManually = (set: (v: number) => void) => (v: number) => {
+    manualTunedRef.current = true;
+    set(v);
+  };
 
   const startGame = useCallback(() => {
     // Final resolve from the latest calibration window, then frozen for the
@@ -323,7 +355,7 @@ const App: React.FC = () => {
   return (
     <div className="relative w-full h-screen bg-gray-950 overflow-hidden text-white font-sans">
       <GitHubLink />
-      <WebcamPose onPoseUpdate={handlePoseUpdate} showVideo={gameState !== GameState.MENU} />
+      <WebcamPose onPoseUpdate={handlePoseUpdate} />
 
       <div className="absolute top-0 left-0 w-full h-full z-10">
         <Scene
@@ -341,191 +373,62 @@ const App: React.FC = () => {
         />
       </div>
 
-      <div className="absolute top-0 left-0 w-full h-full z-20 pointer-events-none flex flex-col justify-between p-6 overflow-y-auto">
-        
-        {/* Header Region */}
-        <div className="flex flex-col items-center space-y-4">
-          <div className="flex justify-between items-start w-full">
-              <div className="bg-black/60 backdrop-blur-md p-4 rounded-lg border border-white/20 shadow-xl">
-                  <h1 className="text-2xl font-bold text-yellow-400">AR CRICKET <span className="text-xs font-normal text-gray-400 ml-2 uppercase">[{gameMode}]</span></h1>
-                  <div className="mt-2 text-xl font-mono">
-                    Score: <span className="text-3xl text-white">{stats.score}</span>
-                    <span className="text-sm text-gray-400 ml-2">
-                      {history.filter(b => b.result === ShotResult.OUT).length}w · Ball {Math.min(stats.ballsFaced + 1, FAMOUS_DELIVERIES.length)}/{FAMOUS_DELIVERIES.length}
-                    </span>
-                  </div>
-                  {gameState === GameState.BATTING && (
-                      <div className="mt-2 inline-flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-gray-400">
-                          <span className={`w-1.5 h-1.5 rounded-full ${activeMode === TrackingMode.SITTING ? 'bg-blue-400' : 'bg-green-400'}`} />
-                          {activeMode === TrackingMode.SITTING ? 'Sit Mode' : 'Standing'}
-                          {trackingMode === TrackingMode.AUTO && <span className="text-gray-600">· auto</span>}
-                      </div>
-                  )}
-              </div>
-              
-              {stats.lastShotSpeed > 0 && gameState === GameState.BATTING && (
-                  <div className="bg-black/60 backdrop-blur-md p-4 rounded-lg border border-white/20 text-right animate-pulse">
-                      <div className="text-xs text-gray-400 uppercase tracking-widest">Last Shot</div>
-                      <div className="text-2xl font-mono text-green-400">{stats.lastShotSpeed.toFixed(1)} <span className="text-xs">km/h</span></div>
-                      <div className="text-lg text-white">{stats.lastShotDistance.toFixed(0)}m</div>
-                  </div>
-              )}
-          </div>
+      <div className="absolute top-0 left-0 w-full h-full z-20 pointer-events-none flex p-4 sm:p-6 overflow-y-auto">
+        {/* Menu: zero-slider calibration card (clear of the preview on small screens) */}
+        {gameState === GameState.MENU && (
+            <div className="pointer-events-auto my-auto w-full flex justify-center lg:justify-start lg:pl-6 pt-24 lg:pt-0">
+                <CalibrationOverlay
+                    calibrator={calibrator}
+                    stance={stance}
+                    onStanceChange={setStance}
+                    gameMode={gameMode}
+                    onGameModeChange={setGameMode}
+                    trackingMode={trackingMode}
+                    activeMode={activeMode}
+                    onTrackingModeChange={setTrackingMode}
+                    avatarSize={avatarSize}
+                    onAvatarSizeChange={tuneManually(setAvatarSize)}
+                    avatarOffsetX={avatarOffsetX}
+                    onAvatarOffsetXChange={tuneManually(setAvatarOffsetX)}
+                    avatarOffsetY={avatarOffsetY}
+                    onAvatarOffsetYChange={tuneManually(setAvatarOffsetY)}
+                    onCalibration={applyCalibration}
+                    onStart={startGame}
+                />
+            </div>
+        )}
 
-          {/* Scripted delivery banner */}
-          {gameState === GameState.BATTING && (
-              <div className="pointer-events-none bg-black/70 backdrop-blur-md px-8 py-4 rounded-2xl border border-yellow-500/50 text-center shadow-[0_0_40px_rgba(234,179,8,0.2)] max-w-xl">
-                  <div className="text-[10px] uppercase tracking-[0.3em] text-yellow-500 font-bold">
-                    Delivery {deliveryIndex + 1} of {FAMOUS_DELIVERIES.length} · {currentDelivery.styleTag} · {currentDelivery.speedKmh} km/h
-                  </div>
-                  <h2 className="text-3xl font-black italic text-white tracking-tight uppercase mt-1">
-                    {currentDelivery.name}
-                  </h2>
-                  <div className="text-sm text-yellow-200 font-bold mt-0.5">
-                    {currentDelivery.bowler}, {currentDelivery.year}
-                  </div>
-                  <p className="text-xs text-gray-400 mt-2 italic">{currentDelivery.description}</p>
-              </div>
-          )}
-
-          {/* Innings result card */}
-          {gameState === GameState.FINISHED && (
-              <ResultCard history={history} onPlayAgain={startGame} />
-          )}
-
-          {/* Play-by-play commentary — top of window, below the delivery
-              banner, so it no longer covers the pitch at the bottom. */}
-          <div className="bg-black/60 p-6 rounded-2xl border border-blue-500/30 w-full max-w-2xl backdrop-blur-md shadow-2xl min-h-[90px] flex items-center justify-center">
-              <p className="text-xl italic text-center text-blue-100 font-light leading-snug">
-                  "{stats.commentary}"
-              </p>
-          </div>
-        </div>
-
-        {/* Center Content: Menu with Calibration */}
-        <div className="pointer-events-auto flex flex-1 flex-col items-center justify-center py-10">
-            {gameState === GameState.MENU && (
-                <div className="bg-black/90 p-8 rounded-3xl border border-yellow-500/50 text-center max-w-lg shadow-2xl backdrop-blur-xl">
-                    <h2 className="text-4xl font-extrabold mb-2 text-yellow-500 italic tracking-tighter uppercase">Calibration</h2>
-                    <p className="text-xs text-gray-400 mb-6 uppercase tracking-widest">Then face 5 famous deliveries</p>
-                    
-                    {/* Calibration Section */}
-                    <div className="mb-6 bg-white/5 p-4 rounded-xl border border-white/10 text-left">
-                      <div className="text-xs text-yellow-500 uppercase font-bold mb-3 tracking-widest flex items-center">
-                        <span className="mr-2">🔧</span> Avatar Tuning
-                      </div>
-                      
-                      <div className="space-y-4">
-                        <div>
-                          <label className="flex justify-between text-[10px] mb-1 text-gray-400 uppercase">Size Scale: {avatarSize.toFixed(2)}</label>
-                          <input type="range" min="0.3" max="1.5" step="0.01" value={avatarSize} 
-                                 onChange={(e) => setAvatarSize(parseFloat((e.target as any).value))} 
-                                 className="w-full accent-yellow-500" />
-                        </div>
-                        <div className="flex gap-4">
-                          <div className="flex-1">
-                            <label className="flex justify-between text-[10px] mb-1 text-gray-400 uppercase">Shift X: {avatarOffsetX.toFixed(1)}</label>
-                            <input type="range" min="-1.5" max="1.5" step="0.1" value={avatarOffsetX} 
-                                   onChange={(e) => setAvatarOffsetX(parseFloat((e.target as any).value))} 
-                                   className="w-full accent-yellow-500" />
-                          </div>
-                          <div className="flex-1">
-                            <label className="flex justify-between text-[10px] mb-1 text-gray-400 uppercase">Shift Y: {avatarOffsetY.toFixed(1)}</label>
-                            <input type="range" min="-1.5" max="1.5" step="0.1" value={avatarOffsetY} 
-                                   onChange={(e) => setAvatarOffsetY(parseFloat((e.target as any).value))} 
-                                   className="w-full accent-yellow-500" />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mb-6">
-                      <div className="text-xs text-gray-500 uppercase font-bold mb-2 tracking-widest">Select Stance</div>
-                      <div className="flex gap-2 justify-center">
-                        <button 
-                          onClick={() => setStance(Stance.RIGHT)}
-                          className={`px-4 py-2 rounded-lg font-bold transition-all text-sm ${stance === Stance.RIGHT ? 'bg-yellow-500 text-black shadow-[0_0_15px_rgba(234,179,8,0.4)]' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
-                        >
-                          Right Handed
-                        </button>
-                        <button 
-                          onClick={() => setStance(Stance.LEFT)}
-                          className={`px-4 py-2 rounded-lg font-bold transition-all text-sm ${stance === Stance.LEFT ? 'bg-yellow-500 text-black shadow-[0_0_15px_rgba(234,179,8,0.4)]' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
-                        >
-                          Left Handed
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="mb-6">
-                      <div className="text-xs text-gray-500 uppercase font-bold mb-2 tracking-widest">Select Difficulty</div>
-                      <div className="flex gap-2 justify-center">
-                        <button
-                          onClick={() => setGameMode(GameMode.EASY)}
-                          className={`flex-1 px-4 py-3 rounded-xl font-bold transition-all border ${gameMode === GameMode.EASY ? 'bg-green-600 text-white border-green-400 shadow-[0_0_20px_rgba(34,197,94,0.3)]' : 'bg-gray-800 text-gray-400 border-transparent'}`}
-                        >
-                          EASY
-                          <div className="text-[10px] font-normal opacity-80">Large Hitbox</div>
-                        </button>
-                        <button
-                          onClick={() => setGameMode(GameMode.PRO)}
-                          className={`flex-1 px-4 py-3 rounded-xl font-bold transition-all border ${gameMode === GameMode.PRO ? 'bg-red-600 text-white border-red-400 shadow-[0_0_20px_rgba(220,38,38,0.3)]' : 'bg-gray-800 text-gray-400 border-transparent'}`}
-                        >
-                          PRO
-                          <div className="text-[10px] font-normal opacity-80">Real Physics</div>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="mb-8">
-                      <div className="text-xs text-gray-500 uppercase font-bold mb-2 tracking-widest">Body Tracking</div>
-                      <div className="flex gap-2 justify-center">
-                        <button
-                          onClick={() => setTrackingMode(TrackingMode.STANDING)}
-                          className={`flex-1 px-3 py-2 rounded-lg font-bold transition-all text-sm ${trackingMode === TrackingMode.STANDING ? 'bg-green-600 text-white shadow-[0_0_15px_rgba(34,197,94,0.3)]' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
-                        >
-                          Standing
-                        </button>
-                        <button
-                          onClick={() => setTrackingMode(TrackingMode.SITTING)}
-                          className={`flex-1 px-3 py-2 rounded-lg font-bold transition-all text-sm ${trackingMode === TrackingMode.SITTING ? 'bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.3)]' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
-                        >
-                          Sitting
-                        </button>
-                        <button
-                          onClick={() => setTrackingMode(TrackingMode.AUTO)}
-                          className={`flex-1 px-3 py-2 rounded-lg font-bold transition-all text-sm ${trackingMode === TrackingMode.AUTO ? 'bg-yellow-500 text-black shadow-[0_0_15px_rgba(234,179,8,0.4)]' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
-                        >
-                          Auto
-                        </button>
-                      </div>
-                      <div className="text-[10px] text-gray-500 mt-2 uppercase tracking-widest">
-                        {trackingMode === TrackingMode.AUTO
-                          ? `Detected: ${activeMode === TrackingMode.SITTING ? 'Sitting — upper-body tracking' : 'Standing — full-body tracking'}`
-                          : trackingMode === TrackingMode.SITTING
-                            ? 'Upper-body tracking · legs follow shoulders'
-                            : 'Full-body tracking'}
-                      </div>
-                    </div>
-
-                    <button
-                        onClick={startGame}
-                        className="w-full py-5 bg-gradient-to-r from-yellow-600 to-yellow-400 hover:from-yellow-500 hover:to-yellow-300 text-black font-black rounded-2xl text-2xl transition-all transform hover:scale-[1.02] active:scale-95 shadow-2xl"
-                    >
-                        PLAY BALL
-                    </button>
-                </div>
-            )}
-        </div>
-
-        {/* Commentary overlay (educational / coaching / off) — self-hides when not batting */}
-        <CommentaryOverlay
-            gameState={gameState}
-            delivery={currentDelivery}
-            lastBall={history.length > 0 ? history[history.length - 1] : null}
-            aiCoaching={aiCoaching}
-        />
+        {/* Innings result card */}
+        {gameState === GameState.FINISHED && (
+            <div className="m-auto w-full flex justify-center">
+                <ResultCard history={history} onPlayAgain={startGame} />
+            </div>
+        )}
       </div>
+
+      {/* Broadcast scorebug: bottom-left, leaves the sightscreen and pitch corridor clear */}
+      {gameState === GameState.BATTING && (
+          <Scorebug
+              gameMode={gameMode}
+              score={stats.score}
+              history={history}
+              totalBalls={FAMOUS_DELIVERIES.length}
+              delivery={currentDelivery}
+              lastShotSpeed={stats.lastShotSpeed}
+              lastShotDistance={stats.lastShotDistance}
+              trackingMode={trackingMode}
+              activeMode={activeMode}
+              commentary={stats.commentary}
+          />
+      )}
+
+      {/* Commentary drawer (story / coaching / off), top-right — self-hides when not batting */}
+      <CommentaryOverlay
+          gameState={gameState}
+          delivery={currentDelivery}
+          lastBall={history.length > 0 ? history[history.length - 1] : null}
+          aiCoaching={aiCoaching}
+      />
     </div>
   );
 };

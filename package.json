@@ -27,7 +27,8 @@
     "verify:stumps": "node scripts/verify-stumps.mjs",
     "verify:juice": "node scripts/verify-impact-juice.mjs",
     "verify:follow-through": "node scripts/verify-bat-follow-through.mjs",
-    "verify:bowler": "node scripts/verify-bowler-timeline.mjs"
+    "verify:bowler": "node scripts/verify-bowler-timeline.mjs",
+    "verify:calibration": "node scripts/verify-crease-calibration.mjs"
   },
   "dependencies": {
     "@google/genai": "1.37.0",
