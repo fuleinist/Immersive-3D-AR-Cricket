@@ -142,6 +142,14 @@ if (FAKE_POSE) {
     source: `window.__AR_CRICKET_FAKE_POSE__ = ${JSON.stringify(FAKE_POSE)};`,
   }, sessionId);
 }
+// The calibration card starts the innings by itself once a steady guard is held for
+// 1.5 s (a fake pose holds one). Pointer activity on the card pauses that hold, so
+// nudge it from page load until PLAY BALL is clicked, else the menu phase runs the game.
+await send('Page.addScriptToEvaluateOnNewDocument', {
+  source: `window.__menuHold = setInterval(() => {
+    document.querySelector('[role="progressbar"]')?.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+  }, 400);`,
+}, sessionId);
 const navStart = Date.now();
 await send('Page.navigate', { url: URL_TO_PROBE }, sessionId);
 
@@ -253,6 +261,7 @@ if (SCREENSHOT) {
 const menu = await evaluate(`${SAMPLER}(${SECONDS})`, true);
 
 const clicked = await evaluate(`(() => {
+  clearInterval(window.__menuHold);
   const b = [...document.querySelectorAll('button')].find((x) => /PLAY BALL/i.test(x.textContent ?? ''));
   if (b) { b.click(); return true; }
   return false;
