@@ -4,6 +4,7 @@ import { useBox } from '@react-three/cannon';
 import * as THREE from 'three';
 import { Landmark, PoseLandmarkFrame, Stance, GameMode, TrackingMode, ResolvedTrackingMode } from '../types';
 import { BatTransformSolver, type BatJoints } from '../services/batTransform';
+import { BatFollowThrough } from '../services/batFollowThrough';
 import { BatFrameState, CREASE_Z, BAT_BLADE_FRACTION } from '../services/shotPhysics';
 
 interface AvatarProps {
@@ -79,6 +80,7 @@ export const Avatar: React.FC<AvatarProps> = ({
   const lShinRef = useRef<THREE.Mesh>(null);
   const rShinRef = useRef<THREE.Mesh>(null);
   const visualBatRef = useRef<THREE.Group>(null);
+  const batSpringRef = useRef<THREE.Group>(null);
 
   // Bat physics dimensions
   const batWidth = gameMode === GameMode.EASY ? 0.35 : 0.12;
@@ -121,6 +123,7 @@ export const Avatar: React.FC<AvatarProps> = ({
     euler: new THREE.Euler(),
     up: new THREE.Vector3(0, 1, 0),
     samplePoint: new THREE.Vector3(),
+    springQuat: new THREE.Quaternion(),
   }), []);
 
   // Grip-anchored bat solver. The bat is a rigid extension of the arm:
@@ -142,6 +145,12 @@ export const Avatar: React.FC<AvatarProps> = ({
   // the solver is a pure per-frame function of the joints, so the bat
   // snaps to the new side on the very next render frame.
   useEffect(() => { batSolver.resetSwing(); }, [stance, batSolver]);
+
+  // Cosmetic follow-through (Ossos BoneSpring): the drawn blade lags and
+  // overshoots the solved bat. It rotates a child group of the visual bat
+  // only, so the physics body and the published collider sample stay rigid.
+  const batFollowThrough = useMemo(() => new BatFollowThrough(0.82 * size), [size]);
+  useEffect(() => { batFollowThrough.reset(); }, [stance, batFollowThrough]);
 
   // Seated swings are arm-only and slower: scale the swing thresholds and
   // restart phase detection whenever the tracking mode changes.
@@ -193,7 +202,7 @@ export const Avatar: React.FC<AvatarProps> = ({
     out.z = v.z;
   };
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     const frame = landmarks.current;
     const hasPose = !!frame && frame.landmarks.length >= 33;
     const l = hasPose ? frame.landmarks : defaultPose;
@@ -333,6 +342,11 @@ export const Avatar: React.FC<AvatarProps> = ({
       visualBatRef.current.position.copy(batPos);
       visualBatRef.current.quaternion.copy(targetQuat);
 
+      if (batSpringRef.current) {
+        const sq = batFollowThrough.step(targetQuat, delta, scratch.springQuat);
+        batSpringRef.current.quaternion.set(sq.x, sq.y, sq.z, sq.w);
+      }
+
       visualBatRef.current.getWorldPosition(worldPos);
       visualBatRef.current.getWorldQuaternion(worldQuat);
       batApi.position.set(worldPos.x, worldPos.y, worldPos.z);
@@ -381,14 +395,16 @@ export const Avatar: React.FC<AvatarProps> = ({
       ))}
 
       <group ref={visualBatRef}>
-        <mesh position={[0, 0.4 * size, 0]} castShadow>
-          <boxGeometry args={[0.13 * size, 0.8 * size, 0.08 * size]} />
-          <meshStandardMaterial color="#eab308" roughness={0.3} />
-        </mesh>
-        <mesh position={[0, -0.15 * size, 0]} castShadow>
-          <cylinderGeometry args={[0.025 * size, 0.025 * size, 0.35 * size, 12]} />
-          <meshStandardMaterial color="#111111" metalness={0.8} />
-        </mesh>
+        <group ref={batSpringRef}>
+          <mesh position={[0, 0.4 * size, 0]} castShadow>
+            <boxGeometry args={[0.13 * size, 0.8 * size, 0.08 * size]} />
+            <meshStandardMaterial color="#eab308" roughness={0.3} />
+          </mesh>
+          <mesh position={[0, -0.15 * size, 0]} castShadow>
+            <cylinderGeometry args={[0.025 * size, 0.025 * size, 0.35 * size, 12]} />
+            <meshStandardMaterial color="#111111" metalness={0.8} />
+          </mesh>
+        </group>
         {/* Invisible hitbox visualizer for EASY mode debugging */}
         {gameMode === GameMode.EASY && (
             <mesh position={[0, 0.25 * size, 0]}>
