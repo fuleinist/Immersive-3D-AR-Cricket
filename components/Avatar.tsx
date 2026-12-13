@@ -325,6 +325,7 @@ export const Avatar: React.FC<AvatarProps> = ({
     const wrist = l[hand === 'right' ? 16 : 15];
     const wristVisibility = typeof wrist.visibility === 'number' ? wrist.visibility : 0;
     batState.collider.beginFrame(wristVisibility, poseTime);
+    batState.collider.swingBlend = batSolver.swingBlend;
     batState.dtSeconds = poseDt;
     batState.halfWidth = (batWidth * size) / 2;
     batState.halfThickness = (batDepth * size) / 2;

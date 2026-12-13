@@ -7,6 +7,9 @@ import { Ball } from './Ball';
 import { BallTrail } from './BallTrail';
 import { CricketGround } from './CricketGround';
 import { Fielders } from './Fielders';
+import { Bowler } from './Bowler';
+import { PitchTargetRing } from './PitchTargetRing';
+import { Sightscreen } from './Sightscreen';
 import { Stumps } from './Stumps';
 import { PoseLandmarkFrame, GameState, GameMode, ShotResult, Stance, DeliveryScript, ResolvedTrackingMode } from '../types';
 import {
@@ -17,6 +20,7 @@ import { resolveShot } from '../services/shotOutcome';
 import type { ShotOutcomeDetail } from '../services/shotOutcome';
 import { resolveStumpImpact, type StumpImpactState } from '../services/stumpImpact';
 import { BallTrail as BallTrailModel } from '../services/impactJuice';
+import { createBowlerClock } from '../services/bowlerTimeline';
 import {
   BASE_CAMERA,
   FOLLOW_CAM_DURATION_S,
@@ -77,6 +81,9 @@ export const Scene: React.FC<SceneProps> = ({
   // The trail model lives for the match. Ball pushes into it per frame and
   // BallTrail samples it, so neither component owns the buffer.
   const trail = useMemo(() => new BallTrailModel(), []);
+
+  // The delivery clock: Ball starts it, Bowler and PitchTargetRing read it.
+  const bowlerClock = useMemo(createBowlerClock, []);
 
   // Boundary follow-cam trigger: populated only on FOUR/SIX during BATTING and
   // cleared on completion, delivery reset, or leaving the batting phase.
@@ -185,6 +192,7 @@ export const Scene: React.FC<SceneProps> = ({
             resetTrigger={resetTrigger}
             batFrame={batFrame}
             trail={trail}
+            clock={bowlerClock}
         />
 
         <Stumps impact={impact} impactKey={impactKey} resetTrigger={resetTrigger} />
@@ -194,6 +202,15 @@ export const Scene: React.FC<SceneProps> = ({
       {/* Visual-only cricket ground. Outside Physics: the invisible cannon
           plane inside Pitch keeps the ground physics body unchanged. */}
       <CricketGround />
+
+      {/* Visual-only run-up telegraph: the sightscreen behind the bowler's arm,
+          the bowler, and (EASY only) the landing ring. All read the bowler
+          clock, so none of them adds a body to the physics world. */}
+      <Sightscreen />
+      {gameState === GameState.BATTING && <Bowler clock={bowlerClock} delivery={delivery} />}
+      {gameState === GameState.BATTING && gameMode === GameMode.EASY && (
+        <PitchTargetRing clock={bowlerClock} delivery={delivery} />
+      )}
 
       {/* Visual-only fielders for the current delivery preset. Outside Physics:
           fielding is resolved by services/fieldingSim.ts, so no rigid bodies

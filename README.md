@@ -2,6 +2,8 @@
 
 Webcam-AR cricket batting game. MediaPipe pose tracking watches your swing through the webcam and drives a 3D avatar (React Three Fiber) facing famous scripted deliveries.
 
+A bowler runs in for 1.4 s in front of a white sightscreen. The ball rides his hand and leaves it at the release, so you can time your backlift to his gather. In EASY mode a ring on the pitch shows where the ball will land. The bat is also checked 55 ms ahead of the webcam pose, to make up for camera lag.
+
 At bat contact the ball holds still for a beat, and a harder hit holds it longer. A short trail follows the ball in flight.
 
 ## Requirements
