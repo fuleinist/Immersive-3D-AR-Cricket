@@ -30,6 +30,7 @@
     "verify:bowler": "node scripts/verify-bowler-timeline.mjs",
     "verify:calibration": "node scripts/verify-crease-calibration.mjs",
     "verify:replay": "node scripts/verify-replay-recorder.mjs",
+    "verify:avatar": "node scripts/verify-ossos-avatar.mjs",
     "build:avatar-glb": "node scripts/build-avatar-glb.mjs"
   },
   "dependencies": {
