@@ -13,6 +13,19 @@ import {
   PITCH_RESTITUTION,
 } from '../services/shotPhysics';
 import { BallTrail as BallTrailModel, HitStopGate } from '../services/impactJuice';
+import {
+  BALL_LINEAR_DAMPING,
+  BowlerClock,
+  RELEASE_TIME_S,
+  bowlerElapsedS,
+  bowlerPoseAt,
+  createBowlerPose,
+  releasePoint,
+  releaseTell,
+  runUpStyle,
+  startBowlerClock,
+  stopBowlerClock,
+} from '../services/bowlerTimeline';
 
 interface BallProps {
   gameState: GameState;
@@ -28,6 +41,9 @@ interface BallProps {
   batFrame: React.MutableRefObject<BatFrameState>;
   /** Shared trail model; components/BallTrail.tsx draws it. */
   trail: BallTrailModel;
+  /** The delivery clock. This component starts it and launches the ball when it
+   *  reaches the release; components/Bowler.tsx reads the same clock. */
+  clock: BowlerClock;
 }
 
 export const Ball: React.FC<BallProps> = ({
@@ -39,6 +55,7 @@ export const Ball: React.FC<BallProps> = ({
   resetTrigger,
   batFrame,
   trail,
+  clock,
 }) => {
   // Realistic physics radius (standard cricket ball is ~0.036m radius)
   // We use a consistent radius for ball vs stumps/bat to avoid "teleporting"
@@ -62,7 +79,7 @@ export const Ball: React.FC<BallProps> = ({
     // before the first frame, so this is only the mount placeholder.
     position: [0, 2.05, -18.5],
     args: [physicsRadius],
-    linearDamping: 0.05,
+    linearDamping: BALL_LINEAR_DAMPING,
     angularDamping: 0.1,
     // Matches shotPhysics.PITCH_RESTITUTION so the engine's bounce and the spin
     // impulse computed here describe the same contact.
@@ -83,12 +100,16 @@ export const Ball: React.FC<BallProps> = ({
     bounce: createVec3(),
     exitVelocity: new Vector3(),
     contactPoint: new Vector3(),
+    pose: createBowlerPose(),
+    release: createVec3(),
   }), []);
 
   const hasHitRef = useRef(false);
   const pitchedRef = useRef(false);
   const outcomeFiredRef = useRef(false);
   const liveRef = useRef(false);
+  // True from the start of the run-up until the release: the ball rides the hand.
+  const heldRef = useRef(false);
 
   // Contact juice: the gate freezes the ball for a few frames at bat contact
   // and then ramps it back to the exit velocity the scoring path already used.
@@ -113,6 +134,7 @@ export const Ball: React.FC<BallProps> = ({
     pitchedRef.current = false;
     outcomeFiredRef.current = false;
     liveRef.current = false;
+    heldRef.current = false;
     batFrame.current.collider.resetHistory();
     hitStop.reset();
     exitVelocityRef.set(0, 0, 0);
@@ -128,16 +150,26 @@ export const Ball: React.FC<BallProps> = ({
     api.velocity.set(0, 0, 0);
     api.angularVelocity.set(0, 0, 0);
 
+    // The bowler's clock replaces the old blind 1.2 s timer: the ball is held in
+    // the hand through the run-up and launched when the clock reaches the release.
     if (gameState === GameState.BATTING) {
-      const timer = setTimeout(() => {
-        bowl();
-      }, 1200);
-      return () => clearTimeout(timer);
+      heldRef.current = true;
+      startBowlerClock(clock, performance.now());
+    } else {
+      stopBowlerClock(clock);
     }
-  }, [resetTrigger, gameState, delivery, api, batFrame, scratch]);
+    return () => { heldRef.current = false; };
+  }, [resetTrigger, gameState, delivery, api, batFrame, scratch, clock]);
 
   const bowl = () => {
+    heldRef.current = false;
     liveRef.current = true;
+
+    // Leave from the exact release point, whatever frame the clock crossed on.
+    const rp = releasePoint(Number.isFinite(delivery.releaseX) ? delivery.releaseX : 0, scratch.release);
+    api.position.set(rp.x, rp.y, rp.z);
+    scratch.prevPos.set(rp.x, rp.y, rp.z);
+    scratch.prevVel.set(0, 0, 0);
 
     // Fully scripted: line, length, pace and spin come from the delivery script
     api.velocity.set(delivery.line, delivery.dip, delivery.pace);
@@ -145,6 +177,18 @@ export const Ball: React.FC<BallProps> = ({
   };
 
   useFrame((_, delta) => {
+    if (heldRef.current) {
+      const t = bowlerElapsedS(clock, performance.now());
+      if (t >= RELEASE_TIME_S) {
+        bowl();
+      } else {
+        const releaseX = Number.isFinite(delivery.releaseX) ? delivery.releaseX : 0;
+        const { hand } = bowlerPoseAt(t, releaseX, runUpStyle(delivery.spin), scratch.pose);
+        api.position.set(hand.x, hand.y, hand.z);
+        api.velocity.set(0, 0, 0);
+      }
+      return;
+    }
     if (!liveRef.current) return;
 
     const nowMs = performance.now();
@@ -238,6 +282,13 @@ export const Ball: React.FC<BallProps> = ({
     <mesh ref={ref as any} castShadow>
       <sphereGeometry args={[visualRadius, 32, 32]} />
       <meshStandardMaterial color="#b91c1c" roughness={0.3} metalness={0.2} />
+      {/* Swing tell: an angled white seam band that spins with the ball. */}
+      {releaseTell(delivery) === 'SWING' && (
+        <mesh rotation={[0.9, 0, 0.4]}>
+          <torusGeometry args={[visualRadius, 0.008, 6, 32]} />
+          <meshStandardMaterial color="#f8fafc" roughness={0.5} />
+        </mesh>
+      )}
     </mesh>
   );
 };
