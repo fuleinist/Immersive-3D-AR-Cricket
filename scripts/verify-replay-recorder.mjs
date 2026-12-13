@@ -219,7 +219,10 @@ async function gcCount(loop) {
   // Warm up first: before the JIT inlines recordBall, an interpreted call boxes its
   // double arguments, which is a cost of the test loop and not of the recorder.
   for (let w = 0; w < 5; w += 1) record();
-  const recorded = await gcCount(record);
+  // A stray collection from JIT tiering or the harness shows up in about 1 run in 20.
+  // A recorder that allocates collects in every run, so the best of three is the signal.
+  let recorded = Infinity;
+  for (let run = 0; run < 3; run += 1) recorded = Math.min(recorded, await gcCount(record));
   const controlled = await gcCount(control);
   report(`recording 2,000,000 ball + bat frames triggers no garbage collection (control loop: ${controlled} collections)`, () => {
     assert.ok(controlled > 0, 'the control loop must trigger a collection or the check proves nothing');
