@@ -11,7 +11,8 @@
  *                     gap to the post-spin ball and the ghost bat sits on that ball
  *   6. hit/no-swing - sweet-spot percent on a hit; no swing means no timing claim
  *   7. callouts     - pill text, tone and the legibility constants
- *   8. replay timing- the window around a normal ball and a boundary
+ *   8. coaching     - tips cite the measured timing and line on a MISS or OUT
+ *   9. replay timing- the window around a normal ball and a boundary
  *
  * The ball for groups 4 and 5 is the cannon-es run of the same ball Ball.tsx
  * builds, stepped at 60 Hz with the same swing drift and bounce spin impulse.
@@ -61,6 +62,8 @@ const rr = await loadModule('services/replayRecorder.ts');
 const phys = await loadModule('services/shotPhysics.ts');
 const tl = await loadModule('services/bowlerTimeline.ts');
 const { FAMOUS_DELIVERIES } = await loadModule('data/famousDeliveries.ts');
+const coaching = await loadModule('data/coaching.ts');
+const { ShotResult } = await loadModule('types.ts');
 
 const {
   BALL_SAMPLES, BAT_SAMPLES, ON_TIME_MS, CALLOUT_FONT_PX, CALLOUT_COLORS,
@@ -509,6 +512,36 @@ report('legibility from 2.5 m: 28 px text (>= 24 px) and AAA contrast on every t
     console.log(`        ${tone}: ${fg} on ${bg} = ${ratio.toFixed(1)}:1`);
     assert.ok(ratio >= 7, `${tone} contrast ${ratio.toFixed(1)}:1`);
   }
+});
+
+/* ------------------------------------------------------------- group 7b */
+
+console.log('\n--- coaching tips cite the swing numbers ---');
+
+report('a MISS or OUT tip cites the measured timing and line; an unmeasured swing cites nothing', () => {
+  const base = { delivery: warne, result: ShotResult.MISS, speed: 0, distance: 0 };
+  const tips = coaching.getCoachingTips({ ...base, timingDeltaMs: -55.4, lineErrorXCm: 16.2, legSign: 1 });
+  assert.ok(tips.some((t) => t.includes('55 ms early') && t.includes('16 cm to the leg side')), tips.join(' | '));
+  assert.ok(coaching.getCoachingTips({ ...base, timingDeltaMs: 62, lineErrorXCm: -9, legSign: 1 })
+    .some((t) => t.includes('62 ms late') && t.includes('9 cm to the off side')));
+  assert.ok(coaching.getCoachingTips({ ...base, lineErrorXCm: 16, legSign: -1 })
+    .some((t) => t.includes('16 cm to the off side')), 'a left-hander flips the sides');
+  assert.ok(coaching.getCoachingTips({ ...base, result: ShotResult.OUT, timingDeltaMs: 10 })
+    .some((t) => t.includes('within 10 ms')));
+  assert.ok(!coaching.getCoachingTips(base).some((t) => /\d+ ms|\d+ cm/.test(t)));
+  assert.ok(coaching.getCoachingTips({ ...base, timingDeltaMs: -55, lineErrorXCm: 16 }).length <= 3);
+});
+
+report('swingNumbers() drops what the recorder does not trust', () => {
+  const d = { ...createReplayDiagnostics(), timingValid: true, timingDeltaMs: -40, lineValid: true, lineErrorXCm: 12, hit: true };
+  assert.deepEqual(coaching.swingNumbers(d, 1), { timingDeltaMs: -40, lineErrorXCm: undefined, legSign: 1 });
+  assert.deepEqual(coaching.swingNumbers(undefined, -1), { timingDeltaMs: undefined, lineErrorXCm: undefined, legSign: -1 });
+});
+
+report('the ghost leans to the leg side against the leg-break, off against away swing, straight otherwise', () => {
+  assert.equal(coaching.getIdealShotLean(warne), 1);
+  assert.equal(coaching.getIdealShotLean(byId('lee-2002')), 0);
+  assert.equal(coaching.getIdealShotLean(byId('wasim-1992')), 0);
 });
 
 /* ------------------------------------------------------------- group 8 */

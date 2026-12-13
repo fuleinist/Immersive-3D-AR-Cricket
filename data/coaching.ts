@@ -1,4 +1,5 @@
 import { DeliveryScript, ShotResult } from '../types';
+import { ON_TIME_MS, type ReplayDiagnostics } from '../services/replayRecorder';
 
 /**
  * Scripted virtual-coach rules engine. Fully deterministic — no AI required.
@@ -18,7 +19,26 @@ export interface CoachingInput {
   speed: number; // shot speed km/h (0 when beaten/bowled)
   distance: number; // meters
   contactZ?: number; // pitch-axis contact point; lower = met further in front
+  /** Measured by the replay recorder: bat peak minus ball arrival, ms (- early, + late). */
+  timingDeltaMs?: number;
+  /** Measured by the replay recorder: ball minus bat, world X, cm. Only set on a clean miss. */
+  lineErrorXCm?: number;
+  /** +1 right-hander (leg side is +x), -1 left-hander. */
+  legSign?: number;
 }
+
+/**
+ * The swing numbers the recorder trusts, shaped for CoachingInput. A hit has no
+ * line gap to report, and an unmeasured value stays undefined so no tip cites it.
+ */
+export const swingNumbers = (
+  d: ReplayDiagnostics | undefined,
+  legSign: number,
+): Pick<CoachingInput, 'timingDeltaMs' | 'lineErrorXCm' | 'legSign'> => ({
+  timingDeltaMs: d && d.timingValid ? d.timingDeltaMs : undefined,
+  lineErrorXCm: d && d.lineValid && !d.hit ? d.lineErrorXCm : undefined,
+  legSign,
+});
 
 const isFull = (d: DeliveryScript) => d.dip >= -1.0;
 const isLegBreak = (d: DeliveryScript) => d.spin[2] >= 10;
@@ -91,6 +111,24 @@ const primaryTip = (result: ShotResult, d: DeliveryScript): string => {
   }
 };
 
+/** The player's own swing numbers, from the replay recorder: cited even on a MISS or OUT. */
+const swingNumbersTip = (input: CoachingInput): string | null => {
+  const parts: string[] = [];
+  const delta = input.timingDeltaMs;
+  if (delta !== undefined) {
+    const ms = Math.round(Math.abs(delta));
+    if (Math.abs(delta) <= ON_TIME_MS) parts.push(`Your bat peaked within ${ms} ms of the ball — the timing was there.`);
+    else if (delta < 0) parts.push(`Your swing peaked ${ms} ms early — hold your shape and let the ball arrive.`);
+    else parts.push(`Your swing peaked ${ms} ms late — start the downswing sooner.`);
+  }
+  const gap = input.lineErrorXCm;
+  if (gap !== undefined && Math.abs(gap) >= 5) {
+    const side = gap * (input.legSign ?? 1) > 0 ? 'leg' : 'off';
+    parts.push(`The ball passed ${Math.round(Math.abs(gap))} cm to the ${side} side of your bat.`);
+  }
+  return parts.length > 0 ? parts.join(' ') : null;
+};
+
 /** Timing proxy from the recorded contact point (only when the bat made contact). */
 const timingTip = (input: CoachingInput): string | null => {
   if (input.contactZ === undefined) return null;
@@ -119,6 +157,16 @@ export const getWatchOutHint = (d: DeliveryScript): string => {
 };
 
 /**
+ * Side the ideal shot goes to, for the replay's ghost bat: +1 leg side (toward
+ * mid-wicket), -1 off side, 0 straight. Mirrors the advice in primaryTip.
+ */
+export const getIdealShotLean = (d: DeliveryScript): number => {
+  if (isLegBreak(d)) return 1;
+  if (isAwaySwing(d)) return -1;
+  return 0;
+};
+
+/**
  * Build 1-3 coaching tips for a completed delivery:
  * outcome-first fix, then contact timing, then the delivery's tell.
  */
@@ -129,6 +177,7 @@ export const getCoachingTips = (input: CoachingInput): string[] => {
   };
 
   push(primaryTip(input.result, input.delivery));
+  push(swingNumbersTip(input));
   if (input.result !== ShotResult.OUT && input.result !== ShotResult.MISS) {
     push(timingTip(input));
   }

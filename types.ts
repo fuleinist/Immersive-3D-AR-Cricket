@@ -1,3 +1,5 @@
+import type { ReplayDiagnostics } from './services/replayRecorder';
+
 // MediaPipe Global Types (loaded via script tags)
 export interface Window {
   Pose: any;
@@ -116,6 +118,8 @@ export interface BallRecord {
   caughtBy?: string;
   /** World-metres x/z where the ball was fielded or caught. Absent when the ball was not fielded. */
   landingXZ?: [number, number];
+  /** Swing numbers measured by the replay recorder (timing, line, sweet spot). */
+  replay?: ReplayDiagnostics;
 }
 
 /** User-selectable commentary overlay mode. */
