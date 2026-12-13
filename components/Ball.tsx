@@ -13,6 +13,7 @@ import {
   PITCH_RESTITUTION,
 } from '../services/shotPhysics';
 import { BallTrail as BallTrailModel, HitStopGate } from '../services/impactJuice';
+import type { ReplayRecorder } from '../services/replayRecorder';
 import {
   BALL_LINEAR_DAMPING,
   BowlerClock,
@@ -41,6 +42,9 @@ interface BallProps {
   batFrame: React.MutableRefObject<BatFrameState>;
   /** Shared trail model; components/BallTrail.tsx draws it. */
   trail: BallTrailModel;
+  /** Preallocated delivery and swing recorder for the post-ball replay. This
+   *  component feeds it every frame the ball is live. */
+  recorder: ReplayRecorder;
   /** The delivery clock. This component starts it and launches the ball when it
    *  reaches the release; components/Bowler.tsx reads the same clock. */
   clock: BowlerClock;
@@ -55,6 +59,7 @@ export const Ball: React.FC<BallProps> = ({
   resetTrigger,
   batFrame,
   trail,
+  recorder,
   clock,
 }) => {
   // Realistic physics radius (standard cricket ball is ~0.036m radius)
@@ -139,6 +144,7 @@ export const Ball: React.FC<BallProps> = ({
     hitStop.reset();
     exitVelocityRef.set(0, 0, 0);
     trail.reset();
+    recorder.reset(performance.now());
 
     const releaseX = Number.isFinite(delivery.releaseX) ? delivery.releaseX : 0;
     scratch.pos.set(releaseX, 2.05, -18.5);
@@ -159,7 +165,7 @@ export const Ball: React.FC<BallProps> = ({
       stopBowlerClock(clock);
     }
     return () => { heldRef.current = false; };
-  }, [resetTrigger, gameState, delivery, api, batFrame, scratch, clock]);
+  }, [resetTrigger, gameState, delivery, api, batFrame, scratch, clock, recorder]);
 
   const bowl = () => {
     heldRef.current = false;
@@ -209,6 +215,22 @@ export const Ball: React.FC<BallProps> = ({
 
     const state = batFrame.current;
     const { pos, vel, prevPos, prevVel, impact, stump, bounce, exitVelocity, contactPoint } = scratch;
+
+    // Replay recorder: the ball centre and the published bat blade, until the
+    // outcome fires. Written before the contact tests so the frame that decides
+    // the outcome is in the ring when the outcome handler reads it. Numbers go
+    // into preallocated Float32Arrays; nothing is allocated here.
+    if (!hasHitRef.current && !outcomeFiredRef.current) {
+      recorder.recordBall(pos.x, pos.y, pos.z, nowMs);
+      if (state.armed) {
+        const bat = state.sample;
+        recorder.recordBat(
+          bat.gripWorld.x, bat.gripWorld.y, bat.gripWorld.z,
+          bat.toeWorld.x, bat.toeWorld.y, bat.toeWorld.z,
+          bat.timestampMs,
+        );
+      }
+    }
 
     // In-flight drift (swing) — applied only before the ball pitches
     if (!pitchedRef.current && delivery.swing !== 0) {

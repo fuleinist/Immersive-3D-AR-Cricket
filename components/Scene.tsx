@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Physics, usePlane } from '@react-three/cannon';
-import { Environment, PerspectiveCamera, ContactShadows } from '@react-three/drei';
+import { Environment, PerspectiveCamera, ContactShadows, OrbitControls } from '@react-three/drei';
 import { Avatar } from './Avatar';
 import { Ball } from './Ball';
 import { BallTrail } from './BallTrail';
 import { CricketGround } from './CricketGround';
 import { CreaseGuardZone } from './CreaseGuardZone';
 import { Fielders } from './Fielders';
+import { HawkEyeReplay } from './HawkEyeReplay';
 import { Bowler } from './Bowler';
 import { PitchTargetRing } from './PitchTargetRing';
 import { Sightscreen } from './Sightscreen';
@@ -22,6 +23,8 @@ import type { ShotOutcomeDetail } from '../services/shotOutcome';
 import { resolveStumpImpact, type StumpImpactState } from '../services/stumpImpact';
 import { BallTrail as BallTrailModel } from '../services/impactJuice';
 import { createBowlerClock } from '../services/bowlerTimeline';
+import { ReplayRecorder, buildReplaySnapshot, type ReplaySnapshot } from '../services/replayRecorder';
+import { getIdealShotLean } from '../data/coaching';
 import {
   BASE_CAMERA,
   FOLLOW_CAM_DURATION_S,
@@ -51,6 +54,7 @@ interface SceneProps {
     dist: number,
     contactZ?: number,
     detail?: ShotOutcomeDetail,
+    replay?: ReplaySnapshot,
   ) => void;
   resetTrigger: number;
   avatarSize?: number;
@@ -58,6 +62,8 @@ interface SceneProps {
   /** Smoothed lateral root offset (world meters), updated per pose frame. */
   lateralOffset: React.MutableRefObject<number>;
   trackingMode: ResolvedTrackingMode;
+  /** The Hawk-Eye replay to show right now, or null. App owns when it appears. */
+  replay?: ReplaySnapshot | null;
 }
 
 export const Scene: React.FC<SceneProps> = ({
@@ -71,7 +77,8 @@ export const Scene: React.FC<SceneProps> = ({
   avatarSize = 0.8,
   avatarOffset = { x: 0, y: 0 },
   lateralOffset,
-  trackingMode
+  trackingMode,
+  replay = null,
 }) => {
 
   // The stump reaction is pure state (services/stumpImpact.ts), so the scene only
@@ -82,6 +89,19 @@ export const Scene: React.FC<SceneProps> = ({
   // The trail model lives for the match. Ball pushes into it per frame and
   // BallTrail samples it, so neither component owns the buffer.
   const trail = useMemo(() => new BallTrailModel(), []);
+
+  // Delivery and swing recorder: Ball fills its preallocated rings every frame;
+  // the outcome handlers below freeze it into a ReplaySnapshot once per delivery.
+  const recorder = useMemo(() => new ReplayRecorder(), []);
+  const legSign = stance === Stance.LEFT ? -1 : 1;
+  const captureReplay = (hit: boolean, contact?: Vector3): ReplaySnapshot =>
+    buildReplaySnapshot(recorder, {
+      hit,
+      contactX: contact?.x ?? 0,
+      contactY: contact?.y ?? 0,
+      contactZ: contact?.z ?? 0,
+      leanX: getIdealShotLean(delivery) * legSign,
+    });
 
   // The delivery clock: Ball starts it, Bowler and PitchTargetRing read it.
   const bowlerClock = useMemo(createBowlerClock, []);
@@ -124,13 +144,13 @@ export const Scene: React.FC<SceneProps> = ({
       runs: shot.runs,
       caughtByLabel: shot.caughtByLabel,
       landingXZ: shot.landingXZ,
-    });
+    }, captureReplay(true, pos));
   };
 
   const handleMiss = () => {
     // BEATEN: the ball passed the stumps without touching bat or stumps. This
     // used to hardcode OUT, which made MISS unreachable.
-    onBallOutcome(ShotResult.MISS, 0, 0);
+    onBallOutcome(ShotResult.MISS, 0, 0, undefined, undefined, captureReplay(false));
   };
 
   const handleBowled = (point: Vector3, speed: number) => {
@@ -138,7 +158,7 @@ export const Scene: React.FC<SceneProps> = ({
     // BallRecord.speed is the shot speed, so it stays 0 for a dismissal.
     setImpact(resolveStumpImpact({ x: point.x, y: point.y, z: point.z }, speed, impactKey + 1));
     setImpactKey((key) => key + 1);
-    onBallOutcome(ShotResult.OUT, 0, 0);
+    onBallOutcome(ShotResult.OUT, 0, 0, undefined, undefined, captureReplay(false));
   };
 
   // One shared bat-state object for the whole match: Avatar publishes into it
@@ -193,6 +213,7 @@ export const Scene: React.FC<SceneProps> = ({
             resetTrigger={resetTrigger}
             batFrame={batFrame}
             trail={trail}
+            recorder={recorder}
             clock={bowlerClock}
         />
 
@@ -226,6 +247,15 @@ export const Scene: React.FC<SceneProps> = ({
           add a body to the world. */}
       <BallTrail trail={trail} resetTrigger={resetTrigger} />
 
+      {/* Hawk-Eye replay: visual-only, outside Physics. The camera swings to a
+          three-quarter view the player can orbit, and is restored afterwards. */}
+      {replay && gameState === GameState.BATTING && (
+        <>
+          <ReplayCamRig />
+          <HawkEyeReplay snapshot={replay} legSign={legSign} />
+        </>
+      )}
+
       {/* Contact shadows re-render the whole scene from below every frame;
           256px is ample under blur=2 (was 512 — 4x the shadow-pass cost). */}
       <ContactShadows opacity={0.3} scale={20} blur={2} far={10} resolution={256} color="#000000" />
@@ -241,6 +271,33 @@ const Pitch = () => {
   }));
 
   return <mesh ref={ref as React.RefObject<Mesh>} visible={false} />;
+};
+
+/** Three-quarter replay view: behind the batter, off to one side and raised, so
+ *  the swing, the bounce and the ball's turn all read at once. */
+const REPLAY_CAMERA = { posX: 4.6, posY: 2.9, posZ: 4.2, targetX: 0, targetY: 0.8, targetZ: -3.2 };
+
+/** Mounted only while a replay shows: puts the camera on the replay view, lets the
+ *  player orbit it, and returns it to the base view when the replay goes away. */
+const ReplayCamRig: React.FC = () => {
+  const { camera } = useThree();
+  useEffect(() => {
+    camera.position.set(REPLAY_CAMERA.posX, REPLAY_CAMERA.posY, REPLAY_CAMERA.posZ);
+    camera.lookAt(REPLAY_CAMERA.targetX, REPLAY_CAMERA.targetY, REPLAY_CAMERA.targetZ);
+    return () => {
+      camera.position.set(BASE_CAMERA.posX, BASE_CAMERA.posY, BASE_CAMERA.posZ);
+      camera.lookAt(BASE_CAMERA.targetX, BASE_CAMERA.targetY, BASE_CAMERA.targetZ);
+    };
+  }, [camera]);
+  return (
+    <OrbitControls
+      target={[REPLAY_CAMERA.targetX, REPLAY_CAMERA.targetY, REPLAY_CAMERA.targetZ]}
+      enablePan={false}
+      minDistance={3}
+      maxDistance={16}
+      maxPolarAngle={Math.PI / 2 - 0.05}
+    />
+  );
 };
 
 interface FollowCamRigProps {

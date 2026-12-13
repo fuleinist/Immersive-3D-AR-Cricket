@@ -1,12 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { AiCoachingNote, BallRecord, CommentaryMode, DeliveryScript, GameState, ShotResult } from '../types';
-import { getCoachingTips, getWatchOutHint } from '../data/coaching';
+import { getCoachingTips, getWatchOutHint, swingNumbers } from '../data/coaching';
 
 interface CommentaryOverlayProps {
   gameState: GameState;
   delivery: DeliveryScript;
   lastBall: BallRecord | null;
   aiCoaching: AiCoachingNote | null;
+  /** Owned by App: the Hawk-Eye replay shows unless this is OFF. */
+  mode: CommentaryMode;
+  onModeChange: (mode: CommentaryMode) => void;
+  /** +1 right-hander, -1 left-hander; words the leg/off side in the tips. */
+  legSign: number;
 }
 
 const MODES: { mode: CommentaryMode; label: string }[] = [
@@ -51,8 +56,7 @@ const outcomeLabel = (record: BallRecord): string => {
  * delivery. COACHING: deterministic per-shot tips from pitch + bat data.
  * Hidden outside BATTING so it never competes with the ResultCard.
  */
-export const CommentaryOverlay: React.FC<CommentaryOverlayProps> = ({ gameState, delivery, lastBall, aiCoaching }) => {
-  const [mode, setMode] = useState<CommentaryMode>(CommentaryMode.EDUCATIONAL);
+export const CommentaryOverlay: React.FC<CommentaryOverlayProps> = ({ gameState, delivery, lastBall, aiCoaching, mode, onModeChange: setMode, legSign }) => {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -88,6 +92,7 @@ export const CommentaryOverlay: React.FC<CommentaryOverlayProps> = ({ gameState,
         speed: record.speed,
         distance: record.distance,
         contactZ: record.contactZ,
+        ...swingNumbers(record.replay, legSign),
       })
     : null;
   const aiNote = aiCoaching && aiCoaching.deliveryId === delivery.id ? aiCoaching.text : null;

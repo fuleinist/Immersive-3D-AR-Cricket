@@ -6,9 +6,10 @@ import { CommentaryOverlay } from './components/CommentaryOverlay';
 import { CalibrationOverlay } from './components/CalibrationOverlay';
 import { Scorebug } from './components/Scorebug';
 import { GitHubLink } from './components/GitHubLink';
-import { GameState, GameMode, Landmark, PoseLandmarkFrame, PoseResults, ShotResult, GameStats, Stance, BallRecord, AiCoachingNote, TrackingMode, ResolvedTrackingMode } from './types';
+import { GameState, GameMode, Landmark, PoseLandmarkFrame, PoseResults, ShotResult, GameStats, Stance, BallRecord, AiCoachingNote, TrackingMode, ResolvedTrackingMode, CommentaryMode } from './types';
 import { FAMOUS_DELIVERIES } from './data/famousDeliveries';
-import { getCoachingTips } from './data/coaching';
+import { getCoachingTips, swingNumbers } from './data/coaching';
+import { replayTiming, type ReplaySnapshot } from './services/replayRecorder';
 import { generateCommentary, generateCoachingInsight } from './services/geminiService';
 import { runsForResult, type ShotOutcomeDetail } from './services/shotOutcome';
 import { startAmbient, stopAmbient } from './services/ambientAudio';
@@ -74,6 +75,15 @@ const App: React.FC = () => {
   const [deliveryIndex, setDeliveryIndex] = useState(0);
   const [history, setHistory] = useState<BallRecord[]>([]);
   const [aiCoaching, setAiCoaching] = useState<AiCoachingNote | null>(null);
+
+  // Commentary mode is lifted here so the Hawk-Eye replay can follow it: the
+  // replay shows in LEARN and COACH, and stays off when commentary is OFF.
+  const [commentaryMode, setCommentaryMode] = useState<CommentaryMode>(CommentaryMode.EDUCATIONAL);
+  // The replay on screen right now (null between replays), and the timers that
+  // show it, hide it and bring the next ball. Skip clears them and moves on.
+  const [replay, setReplay] = useState<ReplaySnapshot | null>(null);
+  const replayTimersRef = useRef<number[]>([]);
+  const advanceRef = useRef<{ id: number; run: () => void } | null>(null);
 
   // Sit Mode: user preference (AUTO detects seated vs standing) and the
   // concretely resolved mode that the pose pipeline is currently applying.
@@ -269,7 +279,17 @@ const App: React.FC = () => {
     set(v);
   };
 
+  const clearReplayTimers = useCallback(() => {
+    replayTimersRef.current.forEach(id => window.clearTimeout(id));
+    replayTimersRef.current = [];
+    if (advanceRef.current) window.clearTimeout(advanceRef.current.id);
+    advanceRef.current = null;
+    setReplay(null);
+  }, []);
+  useEffect(() => clearReplayTimers, [clearReplayTimers]);
+
   const startGame = useCallback(() => {
+    clearReplayTimers();
     // Final resolve from the latest calibration window, then frozen for the
     // innings (gameState -> BATTING stops the continuous re-resolve above).
     const resolved: ResolvedTrackingMode = trackingModeRef.current === TrackingMode.AUTO
@@ -300,17 +320,19 @@ const App: React.FC = () => {
         commentary: `${FAMOUS_DELIVERIES[0].bowler} is running in… "${FAMOUS_DELIVERIES[0].name}".`,
     });
     setResetTrigger(prev => prev + 1);
-  }, []);
+  }, [clearReplayTimers]);
 
-  const handleBallOutcome = async (result: ShotResult, speed: number, distance: number, contactZ?: number, detail?: ShotOutcomeDetail) => {
+  const handleBallOutcome = async (result: ShotResult, speed: number, distance: number, contactZ?: number, detail?: ShotOutcomeDetail, capture?: ReplaySnapshot) => {
     const delivery = FAMOUS_DELIVERIES[deliveryIndex];
+    const legSign = stance === Stance.LEFT ? -1 : 1;
+    const swing = swingNumbers(capture?.diagnostics, legSign);
     // One rule decides the score: the fielding sim detail when the shot carried
     // one, and the old 6/4/0 table for the beaten and bowled paths.
     const runs = runsForResult(result, detail);
     const caughtBy = detail?.caughtByLabel ?? null;
     const isLastDelivery = deliveryIndex >= FAMOUS_DELIVERIES.length - 1;
 
-    setHistory(prev => [...prev, { delivery, result, runs, speed, distance, contactZ, caughtBy: caughtBy ?? undefined, landingXZ: detail?.landingXZ }]);
+    setHistory(prev => [...prev, { delivery, result, runs, speed, distance, contactZ, caughtBy: caughtBy ?? undefined, landingXZ: detail?.landingXZ, replay: capture?.diagnostics }]);
 
     const scripted = LOCAL_COMMENTARY[result][deliveryIndex % LOCAL_COMMENTARY[result].length];
     setStats(prev => ({
@@ -334,21 +356,51 @@ const App: React.FC = () => {
       .catch(() => { /* AI commentary is best-effort only */ });
 
     // Optional AI enrichment of the scripted coaching tips (same no-key no-op)
-    generateCoachingInsight(delivery.name, result, getCoachingTips({ delivery, result, speed, distance, contactZ }))
+    generateCoachingInsight(delivery.name, result, getCoachingTips({ delivery, result, speed, distance, contactZ, ...swing }))
       .then(note => {
         if (note) setAiCoaching({ deliveryId: delivery.id, text: note });
       })
       .catch(() => { /* AI coaching is best-effort only */ });
 
-    if (isLastDelivery) {
-        setTimeout(() => setGameState(GameState.FINISHED), 1500);
-    } else {
-        setTimeout(() => {
-            setDeliveryIndex(prev => prev + 1);
-            setResetTrigger(prev => prev + 1);
-        }, 4000);
+    // The Hawk-Eye replay fills the post-ball window. A boundary plays the
+    // follow-cam first, so its replay starts later and the next ball waits.
+    const boundary = result === ShotResult.FOUR || result === ShotResult.SIX;
+    const timing = replayTiming(boundary, commentaryMode !== CommentaryMode.OFF && !!capture, isLastDelivery);
+    if (capture && timing.durationMs > 0) {
+      replayTimersRef.current.push(
+        window.setTimeout(() => setReplay(capture), timing.startDelayMs),
+        window.setTimeout(() => setReplay(null), timing.startDelayMs + timing.durationMs),
+      );
     }
+
+    const run = isLastDelivery
+      ? () => setGameState(GameState.FINISHED)
+      : () => {
+          setDeliveryIndex(prev => prev + 1);
+          setResetTrigger(prev => prev + 1);
+        };
+    const id = window.setTimeout(() => { advanceRef.current = null; run(); }, timing.nextBallDelayMs);
+    advanceRef.current = { id, run };
   };
+
+  // Skip the replay: hide it and go straight to the next ball.
+  const skipReplay = useCallback(() => {
+    const pending = advanceRef.current;
+    clearReplayTimers();
+    pending?.run();
+  }, [clearReplayTimers]);
+
+  useEffect(() => {
+    if (!replay) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        skipReplay();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [replay, skipReplay]);
 
   const currentDelivery = FAMOUS_DELIVERIES[deliveryIndex] ?? FAMOUS_DELIVERIES[0];
 
@@ -370,6 +422,7 @@ const App: React.FC = () => {
             avatarOffset={{ x: avatarOffsetX, y: avatarOffsetY }}
             lateralOffset={lateralOffsetRef}
             trackingMode={activeMode}
+            replay={replay}
         />
       </div>
 
@@ -428,7 +481,27 @@ const App: React.FC = () => {
           delivery={currentDelivery}
           lastBall={history.length > 0 ? history[history.length - 1] : null}
           aiCoaching={aiCoaching}
+          mode={commentaryMode}
+          onModeChange={setCommentaryMode}
+          legSign={stance === Stance.LEFT ? -1 : 1}
       />
+
+      {/* Hawk-Eye replay: legend and skip. The 3D track, bats and pills are in the Scene. */}
+      {replay && gameState === GameState.BATTING && (
+          <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-wrap items-center justify-center gap-x-4 gap-y-2 max-w-[calc(100vw-2rem)] bg-black/75 backdrop-blur-md border border-white/20 rounded-2xl px-4 py-2 text-xs text-gray-100">
+              <span className="font-black tracking-widest text-yellow-400 uppercase">Hawk-Eye replay</span>
+              <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded-full bg-sky-400" />In the air</span>
+              <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded-full bg-amber-500" />After the bounce</span>
+              <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded-full bg-yellow-300" />Your bat</span>
+              <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded-full bg-emerald-400" />Ideal bat</span>
+              <button
+                  onClick={skipReplay}
+                  className="min-h-[44px] px-4 rounded-full bg-yellow-500 text-black font-bold uppercase tracking-wider focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                  Skip · Space
+              </button>
+          </div>
+      )}
     </div>
   );
 };
