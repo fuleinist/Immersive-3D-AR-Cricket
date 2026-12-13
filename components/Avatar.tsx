@@ -6,6 +6,7 @@ import { Landmark, PoseLandmarkFrame, Stance, GameMode, TrackingMode, ResolvedTr
 import { BatTransformSolver, type BatJoints } from '../services/batTransform';
 import { BatFollowThrough } from '../services/batFollowThrough';
 import { BatFrameState, CREASE_Z, BAT_BLADE_FRACTION } from '../services/shotPhysics';
+import { lateralBaseFor } from '../services/creaseCalibration';
 
 interface AvatarProps {
   landmarks: React.MutableRefObject<PoseLandmarkFrame | null>;
@@ -99,7 +100,9 @@ export const Avatar: React.FC<AvatarProps> = ({
   }));
 
   const defaultPose = useMemo(() => GET_DEFAULT_POSE(stance === Stance.RIGHT), [stance]);
-  const lateralBase = stance === Stance.RIGHT ? 0.45 : -0.45;
+  // A right-hander stands on the leg side (-X) so the bat hangs across the
+  // middle stump; see services/creaseCalibration.ts.
+  const lateralBase = lateralBaseFor(stance);
   // The batting position is the crease line, not a metre in front of it: the
   // stumps are behind the batter at STUMP_PLANE_Z, and the swept collider tests
   // the blade against the ball as it crosses that plane.
