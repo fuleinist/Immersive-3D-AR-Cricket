@@ -136,6 +136,21 @@ export const BAT_BLADE_FRACTION = 0.82;
 export const POSE_STALL_MS = 150;
 export const MIN_VISIBILITY = 0.45;
 
+/** Webcam latency compensation (issue #14). Capture, pose inference and the
+ *  smoothing filter put roughly 85-100 ms between the player's hands and the
+ *  published bat. The collider looks LATENCY_COMP_S ahead of the published bat
+ *  along its last frame delta, so a swing that looks timed still connects. */
+export const LATENCY_COMP_S = 0.055;
+/** The lookahead never moves a bat point more than this, so a stray frame
+ *  delta cannot throw the blade across the crease. */
+export const MAX_EXTRAP_M = 0.22;
+/** Only an active downswing is extrapolated (BatTransformSolver.swingBlend);
+ *  a backlift or a stance twitch must not make phantom hits. */
+export const MIN_EXTRAP_SWING_BLEND = 0.35;
+/** The lookahead only applies while the ball is in the crease-crossing window. */
+export const EXTRAP_Z_MIN = -0.6;
+export const EXTRAP_Z_MAX = 1.4;
+
 /* ------------------------------------------------------- small vector math */
 
 function dot(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number {
@@ -325,6 +340,9 @@ export interface SweptBatCollider {
   /** Frame deltas, previous -> current, filled by test(). */
   gripDelta: Vec3;
   toeDelta: Vec3;
+  /** BatTransformSolver.swingBlend, written by Avatar each frame. Latency
+   *  lookahead runs only above MIN_EXTRAP_SWING_BLEND; 0 switches it off. */
+  swingBlend: number;
   beginFrame(visibility: number, timestampMs: number): boolean;
   test(dtSeconds: number, ballCentre: Vec3, ballVelocity: Vec3, ballRadius: number,
        halfWidth: number, halfThickness: number, out: ImpactResult): boolean;
@@ -349,6 +367,9 @@ export function createSweptBatCollider(): SweptBatCollider {
   const subToe = { x: 0, y: 0, z: 0 };
   const subBall = { x: 0, y: 0, z: 0 };
   const pointVelocity = { x: 0, y: 0, z: 0 };
+  const extGrip = { x: 0, y: 0, z: 0 };
+  const extToe = { x: 0, y: 0, z: 0 };
+  const extImpact = createImpactResult();
   let lastTimestampMs = -1;
   let hasBaseline = false;
 
@@ -357,6 +378,7 @@ export function createSweptBatCollider(): SweptBatCollider {
     havePrev: false,
     gripDelta,
     toeDelta,
+    swingBlend: 0,
 
     resetHistory() {
       collider.havePrev = false;
@@ -406,6 +428,7 @@ export function createSweptBatCollider(): SweptBatCollider {
       toeDelta.y = sample.toeWorld.y - prevToe.y;
       toeDelta.z = sample.toeWorld.z - prevToe.z;
 
+      let hit = false;
       for (let i = 1; i <= SWEPT_SUBSTEPS; i++) {
         const t = i / SWEPT_SUBSTEPS;
         subGrip.x = prevGrip.x + gripDelta.x * t;
@@ -428,14 +451,77 @@ export function createSweptBatCollider(): SweptBatCollider {
         if (computeBatBallImpact(subGrip, subToe, sample.faceNormalWorld, pointVelocity, subBall, ballVelocity, ballRadius, halfWidth, halfThickness, out)) {
           out.subStep = i;
           out.frameFraction = t;
-          return true;
+          hit = true;
+          break;
         }
       }
-      return false;
+
+      // Latency lookahead: the published bat is ~85 ms old, so also sweep the
+      // same frame with the blade moved ahead along its last frame delta (by
+      // LATENCY_COMP_S, at most MAX_EXTRAP_M). The better contact of the two wins.
+      if (
+        collider.swingBlend > MIN_EXTRAP_SWING_BLEND &&
+        ballCentre.z >= EXTRAP_Z_MIN &&
+        ballCentre.z <= EXTRAP_Z_MAX
+      ) {
+        const scale = LATENCY_COMP_S / Math.max(dtSeconds, MIN_STEP_SECONDS);
+        extGrip.x = gripDelta.x * scale; extGrip.y = gripDelta.y * scale; extGrip.z = gripDelta.z * scale;
+        extToe.x = toeDelta.x * scale; extToe.y = toeDelta.y * scale; extToe.z = toeDelta.z * scale;
+        const reach = Math.max(
+          Math.sqrt(extGrip.x * extGrip.x + extGrip.y * extGrip.y + extGrip.z * extGrip.z),
+          Math.sqrt(extToe.x * extToe.x + extToe.y * extToe.y + extToe.z * extToe.z),
+        );
+        if (reach > MAX_EXTRAP_M) {
+          const k = MAX_EXTRAP_M / reach;
+          extGrip.x *= k; extGrip.y *= k; extGrip.z *= k;
+          extToe.x *= k; extToe.y *= k; extToe.z *= k;
+        }
+
+        for (let i = 1; i <= SWEPT_SUBSTEPS; i++) {
+          const t = i / SWEPT_SUBSTEPS;
+          subGrip.x = prevGrip.x + extGrip.x + gripDelta.x * t;
+          subGrip.y = prevGrip.y + extGrip.y + gripDelta.y * t;
+          subGrip.z = prevGrip.z + extGrip.z + gripDelta.z * t;
+          subToe.x = prevToe.x + extToe.x + toeDelta.x * t;
+          subToe.y = prevToe.y + extToe.y + toeDelta.y * t;
+          subToe.z = prevToe.z + extToe.z + toeDelta.z * t;
+          subBall.x = ballCentre.x - ballVelocity.x * dtSeconds * (1 - t);
+          subBall.y = ballCentre.y - ballVelocity.y * dtSeconds * (1 - t);
+          subBall.z = ballCentre.z - ballVelocity.z * dtSeconds * (1 - t);
+
+          const u = batSegmentContact(subGrip, subToe, sample.faceNormalWorld, subBall, ballRadius, halfWidth, halfThickness, extImpact);
+          if (u < 0) continue;
+          batPointVelocity(gripDelta, toeDelta, u, dtSeconds, pointVelocity);
+          if (computeBatBallImpact(subGrip, subToe, sample.faceNormalWorld, pointVelocity, subBall, ballVelocity, ballRadius, halfWidth, halfThickness, extImpact)) {
+            if (!hit || extImpact.quality > out.quality) {
+              copyImpact(extImpact, out);
+              out.subStep = i;
+              out.frameFraction = t;
+              hit = true;
+            }
+            break;
+          }
+        }
+      }
+      return hit;
     },
   };
 
   return collider;
+}
+
+function copyImpact(src: ImpactResult, dst: ImpactResult): void {
+  dst.hit = src.hit;
+  dst.u = src.u;
+  dst.quality = src.quality;
+  dst.exitVelocity.x = src.exitVelocity.x;
+  dst.exitVelocity.y = src.exitVelocity.y;
+  dst.exitVelocity.z = src.exitVelocity.z;
+  dst.contactPoint.x = src.contactPoint.x;
+  dst.contactPoint.y = src.contactPoint.y;
+  dst.contactPoint.z = src.contactPoint.z;
+  dst.subStep = src.subStep;
+  dst.frameFraction = src.frameFraction;
 }
 
 /**
