@@ -23,8 +23,8 @@ const ModeSwitch: React.FC<{ mode: CommentaryMode; onChange: (mode: CommentaryMo
         role="tab"
         aria-selected={mode === m}
         onClick={() => onChange(m)}
-        className={`px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider transition-all focus:outline-none focus:ring-2 focus:ring-yellow-400 ${
-          mode === m ? 'bg-yellow-500 text-black' : 'text-gray-400 hover:bg-gray-700 hover:text-gray-200'
+        className={`min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-yellow-400 ${
+          mode === m ? 'bg-yellow-500 text-black' : 'text-gray-300 hover:bg-gray-700 hover:text-white'
         }`}
       >
         {label}
@@ -44,26 +44,39 @@ const outcomeLabel = (record: BallRecord): string => {
 };
 
 /**
- * Dismissible commentary panel docked to the TOP-RIGHT of the window,
- * below the transient last-shot card (clear of the scoreboard + tracking
- * badge top-left, the centered delivery banner, and the bottom-right
- * webcam preview). EDUCATIONAL: scripted story/physics of the famous
+ * Collapsible commentary drawer docked to the TOP-RIGHT of the window, below
+ * the GitHub link and clear of the bottom-left scorebug, the bottom-right
+ * webcam preview and the centre sightscreen. It starts collapsed to a single
+ * "Story / Coach" button; opening it shows the panel. EDUCATIONAL: scripted story/physics of the famous
  * delivery. COACHING: deterministic per-shot tips from pitch + bat data.
  * Hidden outside BATTING so it never competes with the ResultCard.
  */
 export const CommentaryOverlay: React.FC<CommentaryOverlayProps> = ({ gameState, delivery, lastBall, aiCoaching }) => {
   const [mode, setMode] = useState<CommentaryMode>(CommentaryMode.EDUCATIONAL);
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    if (gameState !== GameState.BATTING || mode === CommentaryMode.OFF) return;
+    if (gameState !== GameState.BATTING || !open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMode(CommentaryMode.OFF);
+      if (e.key === 'Escape') setOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mode, gameState]);
+  }, [open, gameState]);
 
   if (gameState !== GameState.BATTING) return null;
+
+  if (!open) {
+    return (
+      <button
+        onClick={() => setOpen(true)}
+        aria-expanded={false}
+        className="absolute right-4 sm:right-6 top-16 z-20 pointer-events-auto min-h-[44px] px-4 rounded-full bg-black/70 backdrop-blur-md border border-white/20 text-xs font-bold uppercase tracking-wider text-gray-100 hover:bg-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-yellow-400"
+      >
+        Story / Coach
+      </button>
+    );
+  }
 
   // Tips only make sense for the ball actually being faced — ignore the
   // previous delivery's record once the next one is running in.
@@ -81,8 +94,15 @@ export const CommentaryOverlay: React.FC<CommentaryOverlayProps> = ({ gameState,
 
   if (mode === CommentaryMode.OFF) {
     return (
-      <div className="absolute right-6 top-36 pointer-events-auto">
+      <div className="absolute right-4 sm:right-6 top-16 z-20 pointer-events-auto flex items-center gap-2">
         <ModeSwitch mode={mode} onChange={setMode} />
+        <button
+          onClick={() => setOpen(false)}
+          aria-label="Collapse commentary"
+          className="w-11 h-11 shrink-0 rounded-md text-gray-300 hover:text-white hover:bg-gray-700 transition-colors text-lg leading-none focus:outline-none focus-visible:ring-2 focus-visible:ring-yellow-400"
+        >
+          ×
+        </button>
       </div>
     );
   }
@@ -91,16 +111,16 @@ export const CommentaryOverlay: React.FC<CommentaryOverlayProps> = ({ gameState,
 
   return (
     <div
-      className={`absolute right-6 top-36 w-80 max-w-[calc(100vw-3rem)] max-h-[60vh] overflow-y-auto pointer-events-auto bg-black/70 backdrop-blur-md rounded-2xl border ${accent} shadow-2xl p-4`}
+      className={`absolute right-4 sm:right-6 top-16 z-20 w-80 max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto pointer-events-auto bg-black/70 backdrop-blur-md rounded-2xl border ${accent} shadow-2xl p-4`}
       role="complementary"
       aria-label="Commentary"
     >
       <div className="flex items-center justify-between gap-2">
         <ModeSwitch mode={mode} onChange={setMode} />
         <button
-          onClick={() => setMode(CommentaryMode.OFF)}
-          aria-label="Hide commentary"
-          className="w-6 h-6 shrink-0 rounded-md text-gray-500 hover:text-white hover:bg-gray-700 transition-colors text-sm leading-none focus:outline-none focus:ring-2 focus:ring-yellow-400"
+          onClick={() => setOpen(false)}
+          aria-label="Collapse commentary"
+          className="w-11 h-11 shrink-0 rounded-md text-gray-300 hover:text-white hover:bg-gray-700 transition-colors text-lg leading-none focus:outline-none focus-visible:ring-2 focus-visible:ring-yellow-400"
         >
           ×
         </button>

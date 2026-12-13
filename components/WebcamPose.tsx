@@ -200,7 +200,7 @@ export const WebcamPose = React.memo(({ onPoseUpdate, showVideo = true }: Webcam
   return (
     <>
       <div 
-        className={`fixed bottom-6 right-6 w-64 aspect-video rounded-2xl border-2 border-white/20 shadow-[0_20px_50px_rgba(0,0,0,0.5)] overflow-hidden z-40 transition-all duration-500 ease-in-out transform bg-black ${
+        className={`fixed top-4 left-4 w-28 sm:top-auto sm:left-auto sm:bottom-6 sm:right-6 sm:w-48 lg:w-64 aspect-video rounded-2xl border-2 border-white/20 shadow-[0_20px_50px_rgba(0,0,0,0.5)] overflow-hidden z-40 transition-all duration-500 ease-in-out transform bg-black ${
           showVideo ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-10 scale-95 pointer-events-none'
         }`}
       >
