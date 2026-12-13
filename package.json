@@ -29,7 +29,8 @@
     "verify:follow-through": "node scripts/verify-bat-follow-through.mjs",
     "verify:bowler": "node scripts/verify-bowler-timeline.mjs",
     "verify:calibration": "node scripts/verify-crease-calibration.mjs",
-    "verify:replay": "node scripts/verify-replay-recorder.mjs"
+    "verify:replay": "node scripts/verify-replay-recorder.mjs",
+    "build:avatar-glb": "node scripts/build-avatar-glb.mjs"
   },
   "dependencies": {
     "@google/genai": "1.37.0",
