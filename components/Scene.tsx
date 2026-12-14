@@ -57,6 +57,7 @@ interface SceneProps {
     replay?: ReplaySnapshot,
   ) => void;
   resetTrigger: number;
+  betweenBalls: boolean;
   avatarSize?: number;
   avatarOffset?: { x: number; y: number };
   /** Smoothed lateral root offset (world meters), updated per pose frame. */
@@ -74,6 +75,7 @@ export const Scene: React.FC<SceneProps> = ({
   delivery,
   onBallOutcome,
   resetTrigger,
+  betweenBalls,
   avatarSize = 0.8,
   avatarOffset = { x: 0, y: 0 },
   lateralOffset,
@@ -200,6 +202,8 @@ export const Scene: React.FC<SceneProps> = ({
              positionOffset={avatarOffset}
              lateralOffset={lateralOffset}
              batFrame={batFrame}
+             betweenBalls={betweenBalls}
+             resetTrigger={resetTrigger}
              trackingMode={trackingMode}
            />
         )}

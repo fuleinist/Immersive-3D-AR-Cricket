@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { Landmark, PoseLandmarkFrame, Stance, GameMode, TrackingMode, ResolvedTrackingMode } from '../types';
 import { BatTransformSolver, type BatJoints } from '../services/batTransform';
 import { BatFollowThrough } from '../services/batFollowThrough';
-import { BatFrameState, CREASE_Z, BAT_BLADE_FRACTION } from '../services/shotPhysics';
+import { BatFrameState, CREASE_Z, BAT_BLADE_FRACTION, MIN_VISIBILITY } from '../services/shotPhysics';
 import { lateralBaseFor } from '../services/creaseCalibration';
 import { isSkinnedAvatarEnabled, type AvatarJoints } from '../services/ossosCharacter';
 import { OssosAvatar, type OssosAvatarHandle } from './OssosAvatar';
@@ -25,6 +25,8 @@ interface AvatarProps {
   /** Shared bat state: this component publishes the per-frame world sample,
    *  Ball.tsx runs the swept collider against it. */
   batFrame: React.MutableRefObject<BatFrameState>;
+  betweenBalls: boolean;
+  resetTrigger: number;
   trackingMode: ResolvedTrackingMode;
 }
 
@@ -72,6 +74,8 @@ export const Avatar: React.FC<AvatarProps> = ({
   positionOffset = { x: 0, y: 0 },
   lateralOffset,
   batFrame,
+  betweenBalls,
+  resetTrigger,
   trackingMode
 }) => {
   const jointsRef = useRef<{ [key: string]: THREE.Mesh | null }>({});
@@ -167,6 +171,7 @@ export const Avatar: React.FC<AvatarProps> = ({
   // the solver is a pure per-frame function of the joints, so the bat
   // snaps to the new side on the very next render frame.
   useEffect(() => { batSolver.resetSwing(); }, [stance, batSolver]);
+  useEffect(() => { ossosRef.current?.resetShots(); }, [stance, trackingMode, resetTrigger]);
 
   // Cosmetic follow-through (Ossos BoneSpring): the drawn blade lags and
   // overshoots the solved bat. It rotates a child group of the visual bat
@@ -291,7 +296,6 @@ export const Avatar: React.FC<AvatarProps> = ({
     poseJoint('rAnkle', rAnkle, 0.05);
     poseJoint('midShoulder', midShoulder, 0.06);
     poseJoint('midHip', midHip, 0.07);
-    ossosRef.current?.update(skinJoints, size);
 
     // Grip-anchored bat transform: hang the bat off the SELECTED wrist
     // (right/left per stance), blade held against the arm's two-segment
@@ -316,6 +320,8 @@ export const Avatar: React.FC<AvatarProps> = ({
     // fresh every render frame regardless.
     let poseDt = 1 / 30;
     const poseTime = hasPose && typeof frame.timeMs === 'number' ? frame.timeMs : -1;
+    const wrist = l[hand === 'right' ? 16 : 15];
+    const wristVisibility = typeof wrist.visibility === 'number' ? wrist.visibility : 0;
     if (poseTime >= 0) {
       const prevTime = lastPoseTimeRef.current;
       if (poseTime !== prevTime) {
@@ -332,12 +338,22 @@ export const Avatar: React.FC<AvatarProps> = ({
           else if (poseDt > 0.5) poseDt = 0.5;
           batSolver.notePoseFrame(batJoints, hand, poseDt);
         }
+        // Only the velocity sample above can trigger a shot, never a redraw.
+        if (ossosRef.current && wristVisibility >= MIN_VISIBILITY) {
+          const grip = hand === 'right' ? rWrist : lWrist;
+          const height = (grip.y - midHip.y) / (midShoulder.y - midHip.y);
+          ossosRef.current.notePose(poseTime, batSolver.swingBlend, height);
+        } else {
+          ossosRef.current?.resetShots();
+        }
       }
     } else if (lastPoseTimeRef.current >= 0) {
       // Pose stream lost (back on the default pose): no swing phase.
       lastPoseTimeRef.current = -1;
       batSolver.resetSwing();
+      ossosRef.current?.resetShots();
     }
+    ossosRef.current?.update(skinJoints, size, hand === 'left', betweenBalls);
 
     // The swept collider's guards run before this frame's sample is written, so
     // the sample still holds the previous frame's points - those are the sweep's
@@ -345,8 +361,6 @@ export const Avatar: React.FC<AvatarProps> = ({
     // whose visibility drops below MIN_VISIBILITY, drops the history instead of
     // guessing a swing from stale points.
     const batState = batFrame.current;
-    const wrist = l[hand === 'right' ? 16 : 15];
-    const wristVisibility = typeof wrist.visibility === 'number' ? wrist.visibility : 0;
     batState.collider.beginFrame(wristVisibility, poseTime);
     batState.collider.swingBlend = batSolver.swingBlend;
     batState.dtSeconds = poseDt;

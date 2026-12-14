@@ -2,11 +2,14 @@ import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } f
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OssosCharacter, type AvatarJoints } from '../services/ossosCharacter';
+import type { ShotAnimation } from '../services/shotAnimation';
 import { syncPoseToBones } from '../utils/glmatrix-three-bridge';
 
 /** Per-frame pose input, called from Avatar's useFrame after it builds the joints. */
 export interface OssosAvatarHandle {
-  update(joints: AvatarJoints, size: number): void;
+  notePose(timeMs: number, swingBlend: number, gripHeight: number): void;
+  resetShots(): void;
+  update(joints: AvatarJoints, size: number, left: boolean, betweenBalls: boolean): void;
 }
 
 interface OssosAvatarProps {
@@ -31,6 +34,7 @@ interface Loaded {
 export const OssosAvatar = forwardRef<OssosAvatarHandle, OssosAvatarProps>(({ url, size, onReady, onError }, ref) => {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const loadedRef = useRef<Loaded | null>(null);
+  const shots = useRef<ShotAnimation | null>(null);
   loadedRef.current = loaded;
 
   useEffect(() => {
@@ -63,10 +67,39 @@ export const OssosAvatar = forwardRef<OssosAvatarHandle, OssosAvatarProps>(({ ur
 
   useEffect(() => { if (loaded) onReady(); }, [loaded]);
 
+  // The GLB works without the optional clips. Do not block first pose on BVH IO.
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    if (!loaded || query.get('shots') === 'off' || query.get('ik') === 'off') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const { arm } = loaded.character;
+    (async () => {
+      const { ShotAnimation, StrokeSampler } = await import('../services/shotAnimation');
+      const sampler = await StrokeSampler.load(arm, signal);
+      if (!signal.aborted) shots.current = new ShotAnimation(arm, sampler);
+    })().catch(error => {
+      if (!signal.aborted) console.warn('Shot clips unavailable; keeping live tracking', error);
+    });
+    return () => {
+      controller.abort();
+      shots.current = null;
+    };
+  }, [loaded]);
+
   useImperativeHandle(ref, () => ({
-    update(joints, avatarSize) {
+    notePose(timeMs, swingBlend, gripHeight) {
+      shots.current?.notePose(timeMs, swingBlend, gripHeight);
+    },
+    resetShots() { shots.current?.reset(); },
+    update(joints, avatarSize, left, betweenBalls) {
       const l = loadedRef.current;
-      if (l && l.character.update(joints, avatarSize)) syncPoseToBones(l.character.pose, l.bones);
+      if (!l) return;
+      const valid = l.character.update(joints, avatarSize);
+      if (!valid) shots.current?.reset();
+      const live = l.character.pose;
+      const visual = valid && shots.current ? shots.current.apply(live, performance.now(), left, betweenBalls) : live;
+      syncPoseToBones(visual, l.bones);
     },
   }), []);
 
