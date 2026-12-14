@@ -21,6 +21,8 @@ import {
 
 interface HawkEyeReplayProps {
   snapshot: ReplaySnapshot;
+  /** Leave the space above the grip clear for the optional animated coach. */
+  coachSize?: number;
   /** +1 right-hander (leg side is +x), -1 left-hander. Only used for pill wording. */
   legSign: number;
 }
@@ -55,7 +57,7 @@ const tubeThrough = (points: Vector3[]): TubeGeometry | null => {
  *   - callout pills (EARLY / LATE / line / SWEET SPOT) in fixed 28 px type.
  * Everything is built once per snapshot; the only per-frame work is the bounce pulse.
  */
-export const HawkEyeReplay: React.FC<HawkEyeReplayProps> = ({ snapshot, legSign }) => {
+export const HawkEyeReplay: React.FC<HawkEyeReplayProps> = ({ snapshot, legSign, coachSize }) => {
   const { ballPath, ballPoints, bounce, projection, projectionPoints, blades, bladePoints, ghost, diagnostics } = snapshot;
 
   const tubes = useMemo(() => {
@@ -113,6 +115,7 @@ export const HawkEyeReplay: React.FC<HawkEyeReplayProps> = ({ snapshot, legSign 
   });
 
   const size = ghost.bladeLength / BAT_BLADE_FRACTION;
+  const calloutY = coachSize ? ghost.gripY + 1.4 * coachSize : ghost.sweetY + 0.75;
   const projectionDots: Vector3[] = useMemo(() => pointsFrom(projection, 0, projectionPoints - 1), [projection, projectionPoints]);
   const last = ballPoints > 0 ? [ballPath[(ballPoints - 1) * 3], ballPath[(ballPoints - 1) * 3 + 1], ballPath[(ballPoints - 1) * 3 + 2]] as const : null;
 
@@ -183,7 +186,7 @@ export const HawkEyeReplay: React.FC<HawkEyeReplayProps> = ({ snapshot, legSign 
             <meshBasicMaterial color="#ecfdf5" />
           </mesh>
           {callouts.length > 0 && (
-            <Html position={[ghost.sweetX, ghost.sweetY + 0.75, ghost.sweetZ]} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
+            <Html position={[ghost.sweetX, calloutY, ghost.sweetZ]} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
               <div role="status" aria-label="Hawk-Eye swing analysis" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                 {callouts.map((c) => (
                   <div

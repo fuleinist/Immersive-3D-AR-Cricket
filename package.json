@@ -33,6 +33,9 @@
     "verify:avatar": "node scripts/verify-ossos-avatar.mjs",
     "verify:ossos-pose": "node scripts/verify-ossos-pose.mjs",
     "verify:shot-animation": "node scripts/verify-shot-animation.mjs",
+    "verify:coaching-replay": "node scripts/verify-coaching-replay.mjs",
+    "verify:crowd": "node scripts/verify-crowd.mjs",
+    "verify:ready-player-me": "node scripts/verify-ready-player-me.mjs",
     "build:avatar-glb": "node scripts/build-avatar-glb.mjs"
   },
   "dependencies": {

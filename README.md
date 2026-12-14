@@ -29,6 +29,16 @@ With IK enabled, a downswing blends in an original cover drive, pull, hook or de
 
 For replay, `await StrokeSampler.load(arm)` retargets the four upper-body clips. `sample(stroke, seconds, left)` returns a reusable full pose (clone it to retain a frame). `duration(stroke)` gives the clip length in seconds; `CONTACT_S` marks contact. The grip-side hand’s local +Y points along the authored blade.
 
+### Optional replay, crowd and local skins
+
+Try `?avatar=gltf&coach=on&crowd=on`. Each feature is off by default.
+
+- `coach=on` adds a mint ideal-form batter to Hawk-Eye when replay is enabled and a valid ideal bat exists. The mirrored stroke meets the recorded ideal grip and toe halfway through the 3.5-second replay.
+- `crowd=on` draws 96 instanced spectators from the local player mesh and a baked animation texture. Unsupported WebGL devices keep the empty ground.
+- `avatar=gltf&skin=player` loads `public/avatars/player.glb`. Supply your own self-contained, full-body Ready Player Me–compatible GLB with Mixamo-style bone names. No hosted creator, external resources or URLs are supported. Missing or incompatible skins fall back to the bundled mesh. Files in `public/` are served publicly and copied into builds; remove private models before sharing a build.
+
+[Local demo](docs/screenshots/issue-11-phase-5/demo.mp4) · [Before](docs/screenshots/issue-11-phase-5/before.png) · [After](docs/screenshots/issue-11-phase-5/after.png). Captured with the standing fake pose and local lighting. Verify with `npm run verify:coaching-replay`, `npm run verify:crowd` and `npm run verify:ready-player-me`.
+
 ## AI commentary (optional)
 
 The app runs fully keyless: with no API key it falls back to scripted local commentary and the `@google/genai` SDK is never even loaded (lazy import).

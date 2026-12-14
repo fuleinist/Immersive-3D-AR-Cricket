@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OssosCharacter, type AvatarJoints } from '../services/ossosCharacter';
 import type { ShotAnimation } from '../services/shotAnimation';
+import { loadReadyPlayerMe, type AvatarModel } from '../services/readyPlayerMe';
+import { disposeModel } from '../utils/disposeModel';
 import { syncPoseToBones } from '../utils/glmatrix-three-bridge';
 
 /** Per-frame pose input, called from Avatar's useFrame after it builds the joints. */
@@ -21,10 +23,28 @@ interface OssosAvatarProps {
   onError: (message: string) => void;
 }
 
-interface Loaded {
-  scene: THREE.Group;
+interface Loaded extends AvatarModel {
   character: OssosCharacter;
-  bones: THREE.Bone[];
+}
+
+async function bundledSkin(bytes: ArrayBuffer, character: OssosCharacter): Promise<AvatarModel> {
+  const { scene } = await new GLTFLoader().parseAsync(bytes, '');
+  const player = scene.getObjectByProperty('isSkinnedMesh', true);
+  if (!(player instanceof THREE.SkinnedMesh) || player.skeleton.bones.length !== character.arm.bones.length) {
+    disposeModel(scene);
+    throw new Error('Incompatible bundled cricket rig');
+  }
+  scene.traverse(node => {
+    if (node instanceof THREE.Mesh) {
+      node.castShadow = true;
+      node.frustumCulled = false;
+    }
+  });
+  return {
+    scene,
+    sync: pose => syncPoseToBones(pose, player.skeleton.bones),
+    dispose: () => disposeModel(scene),
+  };
 }
 
 /**
@@ -38,30 +58,24 @@ export const OssosAvatar = forwardRef<OssosAvatarHandle, OssosAvatarProps>(({ ur
   loadedRef.current = loaded;
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let model: AvatarModel | null = null;
     (async () => {
-      const res = await fetch(url);
+      const res = await fetch(url, { signal });
       if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
       const buf = await res.arrayBuffer();
-      // Ossos reads a copy of the rig; Three.js builds the meshes from the same bytes.
       const character = OssosCharacter.fromGlb(buf.slice(0));
-      const gltf = await new GLTFLoader().parseAsync(buf, '');
-      let skinned: THREE.SkinnedMesh | null = null;
-      gltf.scene.traverse((o) => {
-        if ((o as THREE.SkinnedMesh).isSkinnedMesh) skinned = o as THREE.SkinnedMesh;
-        if ((o as THREE.Mesh).isMesh) {
-          o.castShadow = true;
-          // The bind-pose bounds do not follow the posed bones.
-          o.frustumCulled = false;
-        }
-      });
-      if (!skinned) throw new Error(`${url}: no skinned mesh`);
-      const bones = (skinned as THREE.SkinnedMesh).skeleton.bones;
-      if (bones.length !== character.arm.bones.length) throw new Error(`${url}: bone count mismatch`);
-      if (cancelled) return;
-      setLoaded({ scene: gltf.scene, character, bones });
-    })().catch((e) => { if (!cancelled) onError(e instanceof Error ? e.message : String(e)); });
-    return () => { cancelled = true; };
+      model = await loadReadyPlayerMe(window.location.search, character.arm, signal);
+      if (!model && !signal.aborted) model = await bundledSkin(buf, character);
+      if (!model) return;
+      if (signal.aborted) return model.dispose();
+      setLoaded({ character, ...model });
+    })().catch((e) => { if (!signal.aborted) onError(e instanceof Error ? e.message : String(e)); });
+    return () => {
+      controller.abort();
+      model?.dispose();
+    };
     // Reload only when the model URL changes, not when the callbacks change identity.
   }, [url]);
 
@@ -99,10 +113,10 @@ export const OssosAvatar = forwardRef<OssosAvatarHandle, OssosAvatarProps>(({ ur
       if (!valid) shots.current?.reset();
       const live = l.character.pose;
       const visual = valid && shots.current ? shots.current.apply(live, performance.now(), left, betweenBalls) : live;
-      syncPoseToBones(visual, l.bones);
+      l.sync(visual);
     },
   }), []);
 
-  return loaded ? <primitive object={loaded.scene} scale={size} /> : null;
+  return loaded ? <primitive object={loaded.scene} scale={size} dispose={null} /> : null;
 });
 OssosAvatar.displayName = 'OssosAvatar';
