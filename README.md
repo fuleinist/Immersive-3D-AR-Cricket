@@ -23,6 +23,8 @@ npm run dev        # http://localhost:3000
 
 Add `?avatar=gltf` to the URL to swap the procedural body for a skinned, Ossos-driven model (`public/models/cricket-player.glb`). The model is generated in code, so there is no third-party asset: `npm run build:avatar-glb` rebuilds it. Without the flag, or if the model fails to load, the procedural body stays.
 
+The skinned body uses two-bone IK to reach the tracked wrists and ankles. Use `?avatar=gltf&ik=off` to compare the analytical pose, which also serves as the fallback if IK fails. Both modes use the same bat tracking. Run `npm run verify:ossos-pose` for the headless comparison and joint-limit checks.
+
 ## AI commentary (optional)
 
 The app runs fully keyless: with no API key it falls back to scripted local commentary and the `@google/genai` SDK is never even loaded (lazy import).
