@@ -31,6 +31,7 @@
     "verify:calibration": "node scripts/verify-crease-calibration.mjs",
     "verify:replay": "node scripts/verify-replay-recorder.mjs",
     "verify:avatar": "node scripts/verify-ossos-avatar.mjs",
+    "verify:ossos-pose": "node scripts/verify-ossos-pose.mjs",
     "build:avatar-glb": "node scripts/build-avatar-glb.mjs"
   },
   "dependencies": {

@@ -1,20 +1,21 @@
 import { Armature, Gltf2, Pose, SkinMTX } from 'ossos';
 import { quat, vec3, mat3 } from 'gl-matrix';
 import { RIG_BONES } from './avatarRig';
+import { IkPoseMapper } from './ikPoseMapper';
 
 /**
- * Skinned avatar driver (issue #11, phase 2).
+ * Skinned avatar driver (issue #11).
  *
  * Reads the rig out of public/models/cricket-player.glb with Ossos, then poses
  * it from the same smoothed joint positions components/Avatar.tsx already builds
- * from the MediaPipe landmarks. This is forward kinematics: each limb bone is
- * swung to point at the next landmark. Landmark IK (BipedRig solvers) is phase 3.
+ * from the MediaPipe landmarks. The analytical pose is the starting point for
+ * landmark IK and remains available for comparison via `?avatar=gltf&ik=off`.
  *
  * Torso and hips take a full frame (up from pelvis to shoulders, side from the
  * hip or shoulder line), so a side-on batting stance keeps its twist. Each limb
  * bone swings from its parent's frame by the shortest arc, so the limb follows
- * the landmark without a roll flip. Bone lengths stay at the rig's rest values;
- * the landmarks only set direction, plus the hips position.
+ * the landmark without a roll flip. IK then targets wrists and ankles while
+ * keeping the same rest lengths.
  */
 
 export interface Vec3Like { x: number; y: number; z: number }
@@ -74,6 +75,8 @@ export class OssosCharacter {
   private readonly limbs: Limb[];
   private readonly world: quat[];
   private readonly local: quat[];
+  private readonly ik?: IkPoseMapper;
+  private warnedAboutIK = false;
   private readonly t = {
     a: vec3.create(), b: vec3.create(), up: vec3.create(), side: vec3.create(),
     midHip: vec3.create(), midShoulder: vec3.create(), restWorld: vec3.create(),
@@ -81,12 +84,15 @@ export class OssosCharacter {
     hipsRot: quat.create(), chestRot: quat.create(),
   };
 
-  static fromGlb(buf: ArrayBuffer): OssosCharacter {
+  static fromGlb(buf: ArrayBuffer, search?: string): OssosCharacter {
     const { json, bin } = parseGlb(buf);
-    return OssosCharacter.fromGltf(new Gltf2(json, bin));
+    return OssosCharacter.fromGltf(new Gltf2(json, bin), search);
   }
 
-  static fromGltf(gltf: Pick<Gltf2, 'getSkin'>): OssosCharacter {
+  static fromGltf(
+    gltf: Pick<Gltf2, 'getSkin'>,
+    search = typeof window === 'undefined' ? '' : window.location.search,
+  ): OssosCharacter {
     const skin = gltf.getSkin();
     if (!skin) throw new Error('GLB has no skin');
     const arm = new Armature();
@@ -100,10 +106,11 @@ export class OssosCharacter {
       );
     }
     arm.bind(SkinMTX, 0.07);
-    return new OssosCharacter(arm);
+    const useIK = isSkinnedAvatarEnabled(search) && new URLSearchParams(search).get('ik') !== 'off';
+    return new OssosCharacter(arm, useIK);
   }
 
-  private constructor(arm: Armature) {
+  private constructor(arm: Armature, useIK: boolean) {
     this.arm = arm;
     for (const { name } of RIG_BONES) {
       const idx = arm.names.get(name);
@@ -125,16 +132,24 @@ export class OssosCharacter {
       ...limb('Left', REST_DOWN, 'UpLeg', 'Leg', 'Hips', 'lHip', 'lKnee', 'lAnkle'),
       ...limb('Right', REST_DOWN, 'UpLeg', 'Leg', 'Hips', 'rHip', 'rKnee', 'rAnkle'),
     ];
+    if (useIK) {
+      try {
+        this.ik = new IkPoseMapper(arm, this.pose);
+      } catch (error) {
+        console.warn('Could not bind avatar IK; using analytical pose', error);
+      }
+    }
   }
 
   /**
    * Pose the rig from this frame's joints. `scale` is the avatar size: the
    * joints are in scaled space while the rig is at unit scale. Returns false and
    * leaves the last good pose untouched when any joint is not finite or a
-   * segment has no length. Allocation free.
+   * segment has no length. Rebuild every local rotation before solving IK so
+   * callers can blend the published pose without feedback into the next frame.
    */
   update(j: AvatarJoints, scale: number): boolean {
-    if (!(scale > 0) || !allFinite(j)) return false;
+    if (!(scale > 0) || !Number.isFinite(scale) || !allFinite(j)) return false;
     const { a, b, up, side, midHip, midShoulder, swing, conj, hipsRot, chestRot } = this.t;
 
     set(midHip, j.lHip, j.rHip);
@@ -196,6 +211,14 @@ export class OssosCharacter {
     }
     vec3.scale(this.pose.bones[I.Hips].local.pos, midHip, 1 / scale);
     this.pose.updateWorld();
+    // The mapper only publishes a complete solution. Keep this frame's
+    // analytical pose on failure and retry on the next valid frame.
+    try {
+      this.ik?.solve(this.pose, j, scale);
+    } catch (error) {
+      if (!this.warnedAboutIK) console.warn('Avatar IK failed; using analytical pose', error);
+      this.warnedAboutIK = true;
+    }
     return true;
   }
 
