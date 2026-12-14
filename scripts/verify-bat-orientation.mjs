@@ -35,6 +35,7 @@
  * Run: npm run verify:bat
  */
 import { build } from 'esbuild';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -47,6 +48,7 @@ await build({
     'bat-transform.bundle': path.join(root, 'services', 'batTransform.ts'),
     'tracking-mode.bundle': path.join(root, 'services', 'trackingMode.ts'),
     'bat-contact.bundle': path.join(root, 'services', 'shotPhysics.ts'),
+    'bat-smoothing.bundle': path.join(root, 'services', 'poseSmoothing.ts'),
   },
   bundle: true,
   format: 'esm',
@@ -60,6 +62,8 @@ const { BatTransformSolver } = await import(pathToFileURL(path.join(cacheDir, 'b
 const { adaptSeatedLandmarks } = await import(pathToFileURL(path.join(cacheDir, 'tracking-mode.bundle.mjs')).href);
 const { BAT_BLADE_FRACTION, CREASE_Z, createSweptBatCollider, createImpactResult } =
   await import(pathToFileURL(path.join(cacheDir, 'bat-contact.bundle.mjs')).href);
+const { LandmarkSmoother, WORLD_SPACE_ARM_SMOOTHING } =
+  await import(pathToFileURL(path.join(cacheDir, 'bat-smoothing.bundle.mjs')).href);
 const THREE = await import('three');
 
 let failures = 0;
@@ -313,13 +317,27 @@ function worldLandmarks() {
   return l;
 }
 
-// Replay a fixed delivery, independent of the solved blade. As in Avatar,
-// a half-turn around Y takes the local grip, toe and face into pitch space.
+// As in Avatar, rotate the solved grip and blade into pitch space.
+const pitchYaw = new THREE.Quaternion().setFromAxisAngle(v(0, 1, 0), Math.PI);
+function publishBat(collider, bat, pos, q, size, ms) {
+  collider.beginFrame(bat.gripVisibility, ms);
+  collider.swingBlend = bat.swingBlend;
+  const grip = pos.clone().applyQuaternion(pitchYaw).add(v(0, size, CREASE_Z));
+  const orientation = q.clone().premultiply(pitchYaw);
+  const blade = v(0, 1, 0).applyQuaternion(orientation);
+  const face = v(0, 0, 1).applyQuaternion(orientation);
+  const { sample } = collider;
+  Object.assign(sample.gripWorld, grip);
+  Object.assign(sample.toeWorld, grip.clone().addScaledVector(blade, BAT_BLADE_FRACTION * size));
+  Object.assign(sample.faceNormalWorld, face);
+  return { blade, face };
+}
+
+// Replay a fixed delivery, independent of the solved blade.
 function straightDrive(hand, line, speed, visibility = 0.95, support = 0.95) {
   const bat = new BatTransformSolver();
   const collider = createSweptBatCollider();
   const out = createImpactResult();
-  const yaw = new THREE.Quaternion().setFromAxisAngle(v(0, 1, 0), Math.PI);
   const pos = v(), q = new THREE.Quaternion();
   const dt = 1 / 30;
   for (let frame = -5; frame <= 1; frame++) {
@@ -334,18 +352,9 @@ function straightDrive(hand, line, speed, visibility = 0.95, support = 0.95) {
     bat.notePoseFrame(j, hand, dt, visibility, support);
     assert.ok(bat.solve(j, hand, pos, q));
     assert.ok(pos.distanceTo(mapWorld(l[w])) < CLOSE_TOL);
-    collider.beginFrame(bat.gripVisibility, (frame + 5) * dt * 1000);
-    collider.swingBlend = bat.swingBlend;
-    pos.applyQuaternion(yaw).add(v(0, SIZE, CREASE_Z));
-    q.premultiply(yaw);
-    const blade = v(0, 1, 0).applyQuaternion(q);
-    const face = v(0, 0, 1).applyQuaternion(q);
+    const { blade, face } = publishBat(collider, bat, pos, q, SIZE, (frame + 5) * dt * 1000);
     assert.ok(blade.y < -0.95, `blade not down: ${blade.y}`);
     assert.ok(face.z < -0.95, `face not toward bowler: ${face.z}`);
-    const sample = collider.sample;
-    Object.assign(sample.gripWorld, pos);
-    Object.assign(sample.toeWorld, pos.clone().addScaledVector(blade, BAT_BLADE_FRACTION * SIZE));
-    Object.assign(sample.faceNormalWorld, face);
     const ball = v(line, 0.36, CREASE_Z - 0.25 * SIZE + 18 * frame * dt);
     if (collider.test(dt, ball, v(0, 0, 18), 0.036, 0.06 * SIZE, 0.05 * SIZE, out)) {
       assert.ok(out.exitVelocity.z < 0, 'delivery must travel back up the pitch');
@@ -363,6 +372,57 @@ for (const hand of ['right', 'left']) {
       // Partial grip occlusion in shot 04, 21.50s: the upper hand is still clear.
       assert.equal(straightDrive(hand, 0, speed, 0.39, 0.63), true);
     }
+  });
+}
+
+// KExVvhIESKA, 640x360 at 30 fps, centre square crop. MediaPipe Pose 0.10.21
+// (complexity 1, smoothing on), tracking from frames 180, 322 and 600.
+// Each clip spans contact -10 through +2. Rows store world XYZ in mm for
+// shoulders, elbows, wrists and hips (L then R), then wrist visibility ×1000.
+const strokes = JSON.parse(readFileSync(new URL('./fixtures/bat-strokes.json', import.meta.url), 'utf8'));
+const jointIds = [11, 12, 13, 14, 15, 16, 23, 24];
+
+function replayStroke(frame, x, y, z) {
+  const dt = 1 / 30, size = 0.8;
+  const smoother = new LandmarkSmoother(WORLD_SPACE_ARM_SMOOTHING);
+  const bat = new BatTransformSolver(), collider = createSweptBatCollider();
+  const out = createImpactResult();
+  const pos = v(), q = new THREE.Quaternion();
+  for (const [index, row] of strokes[frame].entries()) {
+    assert.equal(row.length, jointIds.length * 3 + 2);
+    const offset = index - 10;
+    const ms = (frame + offset) * dt * 1000;
+    const landmarks = Array.from({ length: 33 }, () => ({ x: 0, y: 0, z: 0 }));
+    jointIds.forEach((id, i) => {
+      const k = i * 3;
+      landmarks[id] = { x: row[k] / 1000, y: row[k + 1] / 1000, z: row[k + 2] / 1000 };
+    });
+    smoother.filter(landmarks, ms);
+    const joints = jointsFromLandmarks(landmarks, p => v(p.x, -p.y, -p.z).multiplyScalar(size));
+    const [leftVisibility, rightVisibility] = row.slice(-2);
+    bat.notePoseFrame(joints, 'right', dt, rightVisibility / 1000, leftVisibility / 1000);
+    assert.ok(bat.solve(joints, 'right', pos, q));
+    publishBat(collider, bat, pos, q, size, ms);
+    const ball = v(x, y, z + 18 * offset * dt);
+    if (collider.test(dt, ball, v(0, 0, 18), 0.036, 0.06 * size, 0.05 * size, out)) {
+      return { frame: frame + offset, u: out.u };
+    }
+  }
+  return null;
+}
+
+// Frozen virtual deliveries in metres, independent of the solved bat.
+// u measures distance along the bat, from grip (0) to toe (1).
+for (const [frame, x, y, z, expectedU] of [
+  [212, 0.18, 0.46, 0.02, 0.87],
+  [365, 0.31, 0.79, -0.07, 0.40],
+  [645, 0.18, 0.50, 0.11, 0.63],
+]) {
+  report(`recorded frame ${frame}: contact near u=${expectedU}, misses on both sides`, () => {
+    const hit = replayStroke(frame, x, y, z);
+    assert.equal(hit?.frame, frame, 'expected first contact on the recorded frame');
+    assert.ok(Math.abs(hit.u - expectedU) < 0.05, `unexpected contact u=${hit.u}`);
+    for (const dx of [-0.30, 0.30]) assert.equal(replayStroke(frame, x + dx, y, z), null);
   });
 }
 
