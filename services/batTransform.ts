@@ -181,7 +181,7 @@ const SWING_DOWN_OFF = 0.45; // downward floor for the hysteresis band
 /** Pure speed with no downward component (backlift, fast horizontal cut)
  *  can only drive the blend this far — the cock never passes its lag
  *  peak toward impact angles without a real downswing. */
-const SPEED_ONLY_CAP = 0.5;
+export const SPEED_ONLY_CAP = 0.5;
 /** Low-pass cutoff (Hz) for the finite-difference speed estimate. */
 const VELOCITY_DCUTOFF = 1.5;
 /** Blend time constants (s): the cock deepens fast once the downswing

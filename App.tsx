@@ -418,6 +418,7 @@ const App: React.FC = () => {
             delivery={currentDelivery}
             onBallOutcome={handleBallOutcome}
             resetTrigger={resetTrigger}
+            betweenBalls={gameState !== GameState.BATTING || history.length > deliveryIndex}
             avatarSize={avatarSize}
             avatarOffset={{ x: avatarOffsetX, y: avatarOffsetY }}
             lateralOffset={lateralOffsetRef}

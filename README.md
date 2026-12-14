@@ -25,6 +25,10 @@ Add `?avatar=gltf` to the URL to swap the procedural body for a skinned, Ossos-d
 
 The skinned body uses two-bone IK to reach the tracked wrists and ankles. Use `?avatar=gltf&ik=off` to compare the analytical pose, which also serves as the fallback if IK fails. Both modes use the same bat tracking. Run `npm run verify:ossos-pose` for the headless comparison and joint-limit checks.
 
+With IK enabled, a downswing blends in an original cover drive, pull, hook or defense from `public/animations/`. The grip height at the velocity threshold selects the stroke. The tracked grip and bat stay in control. Use `?avatar=gltf&shots=off` for IK without shots or idle motion. Run `npm run verify:shot-animation` to check the clips and blending.
+
+For replay, `await StrokeSampler.load(arm)` retargets the four upper-body clips. `sample(stroke, seconds, left)` returns a reusable full pose (clone it to retain a frame). `duration(stroke)` gives the clip length in seconds; `CONTACT_S` marks contact. The grip-side hand’s local +Y points along the authored blade.
+
 ## AI commentary (optional)
 
 The app runs fully keyless: with no API key it falls back to scripted local commentary and the `@google/genai` SDK is never even loaded (lazy import).
