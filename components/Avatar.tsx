@@ -322,6 +322,7 @@ export const Avatar: React.FC<AvatarProps> = ({
     const poseTime = hasPose && typeof frame.timeMs === 'number' ? frame.timeMs : -1;
     const wrist = l[hand === 'right' ? 16 : 15];
     const wristVisibility = typeof wrist.visibility === 'number' ? wrist.visibility : 0;
+    const otherVisibility = l[hand === 'right' ? 15 : 16].visibility ?? 0;
     if (poseTime >= 0) {
       const prevTime = lastPoseTimeRef.current;
       if (poseTime !== prevTime) {
@@ -331,13 +332,12 @@ export const Avatar: React.FC<AvatarProps> = ({
           // velocity estimate — diffing against the default stance would
           // read the teleport as a phantom swing.
           batSolver.resetSwing();
-          batSolver.notePoseFrame(batJoints, hand, poseDt);
         } else {
           poseDt = (poseTime - prevTime) / 1000;
           if (poseDt < 1 / 240) poseDt = 1 / 240;
           else if (poseDt > 0.5) poseDt = 0.5;
-          batSolver.notePoseFrame(batJoints, hand, poseDt);
         }
+        batSolver.notePoseFrame(batJoints, hand, poseDt, wristVisibility, otherVisibility);
         // Only the velocity sample above can trigger a shot, never a redraw.
         if (ossosRef.current && wristVisibility >= MIN_VISIBILITY) {
           const grip = hand === 'right' ? rWrist : lWrist;
@@ -355,26 +355,22 @@ export const Avatar: React.FC<AvatarProps> = ({
     }
     ossosRef.current?.update(skinJoints, size, hand === 'left', betweenBalls);
 
+    // The opposite wrist can corroborate a stacked grip, but never moves
+    // the anchor. Render and collide against this same solved transform.
+    const solved = batSolver.solve(batJoints, hand, batPos, targetQuat);
+
     // The swept collider's guards run before this frame's sample is written, so
     // the sample still holds the previous frame's points - those are the sweep's
-    // start. A pose stream that stalls for more than POSE_STALL_MS, or a wrist
+    // start. A pose stream that stalls for more than POSE_STALL_MS, or a grip
     // whose visibility drops below MIN_VISIBILITY, drops the history instead of
     // guessing a swing from stale points.
     const batState = batFrame.current;
-    batState.collider.beginFrame(wristVisibility, poseTime);
+    batState.collider.beginFrame(solved ? batSolver.gripVisibility : 0, poseTime);
     batState.collider.swingBlend = batSolver.swingBlend;
     batState.dtSeconds = poseDt;
     batState.halfWidth = (batWidth * size) / 2;
     batState.halfThickness = (batDepth * size) / 2;
     batState.armed = hasPose;
-
-    // Rigid binding: the solved transform IS the bat's transform for this
-    // render frame — no downstream damper, so the bat is a pure function
-    // of the same smoothed joints plus the declared swingBlend state (at
-    // rest batX is the forearm/upper-arm hinge axis and the frame's
-    // angular delta equals the hinge's; the anchor is the wrist, copied
-    // exactly).
-    batSolver.solve(batJoints, hand, batPos, targetQuat);
 
     if (visualBatRef.current) {
       visualBatRef.current.position.copy(batPos);

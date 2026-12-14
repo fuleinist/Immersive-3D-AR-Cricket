@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { alpha } from './poseSmoothing';
+import { MIN_VISIBILITY } from './shotPhysics';
 
 /**
  * Grip-anchored bat transform.
@@ -64,7 +65,7 @@ import { alpha } from './poseSmoothing';
  * instead of the old roll-about-the-forearm hack that kept the 90° lock
  * and tipped the blade toward gravity.
  *
- * The body reference and basis completion are unchanged: reference is
+ * The single-arm reference and basis completion are unchanged: reference is
  * body-up (midShoulder - midHip) with the continuous chest-forward
  * fallback band when the hinge is near-parallel to it (|dot| 0.88..0.95)
  * so a hanging arm can't flap the blade; n always leans toward the
@@ -76,7 +77,9 @@ import { alpha } from './poseSmoothing';
  * rest basis exactly at 90°. The construction is coordinate-free,
  * so a left-handed pose (the mirror of a right-handed one) mirrors the
  * bat deterministically — the only axis that picks up the reflection's
- * determinant sign is the face normal, by algebraic necessity.
+ * determinant sign is the face normal, by algebraic necessity. With camera
+ * confidence for both hands, a compact, stacked grip can instead establish
+ * a straight blade even when downward wrist velocity is zero.
  *
  * SWING DETECTION (unchanged). notePoseFrame() (called once per new pose
  * frame, never per render frame) tracks the grip-chain velocity RELATIVE
@@ -89,7 +92,7 @@ import { alpha } from './poseSmoothing';
  * the solved transform directly (the bat is a rigid extension of the
  * arm: the ONLY smoothing it experiences is the landmarks' own One Euro
  * filter). When swingBlend is exactly 0 (stance/idle, no pose frames
- * seen) and the elbow is straight enough that the hinge is disengaged,
+ * seen), without a stacked grip, and with the elbow hinge disengaged,
  * the solve path is bit-identical to the pre-swing solver.
  *
  * Degenerate frames (collapsed forearm/shoulders/torso, non-finite
@@ -205,6 +208,24 @@ const smoothstep01 = (x: number): number => {
 const isFiniteVec = (v: THREE.Vector3): boolean =>
   Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
 
+// Local +Y points down and +Z stays toward the bowler (-Z after Avatar's
+// half-turn). Unlike hinge × blade, this stays defined for a plumb forearm.
+const STRAIGHT_DRIVE = new THREE.Quaternion(0, 0, 1, 0);
+const PARTIAL_WRIST_VISIBILITY = 0.3;
+const GRIP_RELEASE_SECONDS = 0.25;
+
+function straightGripWeight(grip: THREE.Vector3, top: THREE.Vector3, torso: number): number {
+  if (!isFiniteVec(top) || !Number.isFinite(torso) || torso <= 1e-6) return 0;
+  // Normalize by torso length so avatar size and camera distance don't
+  // change the cue. Require the bottom hand below the other, not merely
+  // two wrists crossing in projection. Fade out as the hands separate.
+  const drop = (top.y - grip.y) / torso;
+  const spread = Math.hypot(top.x - grip.x, top.z - grip.z) / torso;
+  return smoothstep01((drop - 0.03) / 0.13)
+    * smoothstep01((0.55 - drop) / 0.2)
+    * smoothstep01((0.4 - spread) / 0.15);
+}
+
 export class BatTransformSolver {
   private readonly forearm = new THREE.Vector3();
   private readonly upperArm = new THREE.Vector3();
@@ -231,6 +252,7 @@ export class BatTransformSolver {
   private havePrev = false;
   private speedSmooth = 0;
   private downSmooth = 0;
+  private straightBlend = 0;
 
   /**
    * 0 = stance (blade perpendicular to the arm), 1 = full downswing
@@ -239,6 +261,10 @@ export class BatTransformSolver {
    * the headless harness.
    */
   public swingBlend = 0;
+
+  /** Confidence for the solved grip, used by the swept contact guard. */
+  public gripVisibility = 0;
+
   /**
    * Multiplier on every swing threshold: seated players swing arm-only
    * and slower, so sit mode sets this < 1 to keep the down-blend
@@ -252,6 +278,8 @@ export class BatTransformSolver {
     this.speedSmooth = 0;
     this.downSmooth = 0;
     this.swingBlend = 0;
+    this.straightBlend = 0;
+    this.gripVisibility = 0;
   }
 
   /**
@@ -285,7 +313,14 @@ export class BatTransformSolver {
    *
    * Non-finite joints skip the update entirely (last blend held).
    */
-  notePoseFrame(joints: BatJoints, handedness: BatHandedness, dtSeconds: number): void {
+  notePoseFrame(
+    joints: BatJoints,
+    handedness: BatHandedness,
+    dtSeconds: number,
+    wristVisibility = 1,
+    otherVisibility = 0,
+  ): void {
+    this.gripVisibility = 0;
     const right = handedness === 'right';
     const wrist = right ? joints.rWrist : joints.lWrist;
     const elbow = right ? joints.rElbow : joints.lElbow;
@@ -298,6 +333,22 @@ export class BatTransformSolver {
     else if (dt > MAX_DT) dt = MAX_DT;
 
     const midShoulder = this.midShoulder.addVectors(lShoulder, rShoulder).multiplyScalar(0.5);
+
+    // The top hand can partially occlude the bottom hand. Only corroborate
+    // a tracked grip, never a lost wrist or a high backlift. Confidence is
+    // evaluated afresh even while the blade finishes its follow-through.
+    this.gripVisibility = Number.isFinite(wristVisibility) ? wristVisibility : 0;
+    let weight = 0;
+    if (this.gripVisibility >= PARTIAL_WRIST_VISIBILITY && otherVisibility >= MIN_VISIBILITY
+        && wrist.y < midShoulder.y) {
+      const top = right ? joints.lWrist : joints.rWrist;
+      const midHip = this.tmp.addVectors(joints.lHip, joints.rHip).multiplyScalar(0.5);
+      weight = straightGripWeight(wrist, top, midShoulder.distanceTo(midHip));
+      this.gripVisibility += weight * Math.max(0, otherVisibility - this.gripVisibility) * 0.5;
+    }
+    // Wrist depth can diverge for a few frames just after contact. Release
+    // on the pose clock so the blade doesn't snap back on the next frame.
+    this.straightBlend = Math.max(weight, this.straightBlend - dt / GRIP_RELEASE_SECONDS);
 
     if (!this.havePrev) {
       this.havePrev = true;
@@ -482,6 +533,7 @@ export class BatTransformSolver {
       this.basis.makeBasis(hinge, batY, batZ);
     }
     outQuat.setFromRotationMatrix(this.basis);
+    if (this.straightBlend > 0) outQuat.slerp(STRAIGHT_DRIVE, this.straightBlend);
     outPos.copy(wrist);
     return true;
   }
