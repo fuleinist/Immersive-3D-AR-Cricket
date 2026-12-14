@@ -34,6 +34,7 @@ import {
 import { Vector3, Mesh } from 'three';
 
 const sceneFlags = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
+const showCoach = sceneFlags.get('coach') === 'on';
 const CoachingReplay = React.lazy(() => import('./CoachingReplay'));
 const SpectatorCrowd = React.lazy(() => import('./SpectatorCrowd'));
 
@@ -263,10 +264,10 @@ export const Scene: React.FC<SceneProps> = ({
       {replay && gameState === GameState.BATTING && (
         <>
           <ReplayCamRig />
-          <HawkEyeReplay snapshot={replay} legSign={legSign} />
+          <HawkEyeReplay snapshot={replay} legSign={legSign} coachSize={showCoach ? avatarSize : undefined} />
         </>
       )}
-      {sceneFlags.get('coach') === 'on' && (
+      {showCoach && (
         <React.Suspense fallback={null}>
           <CoachingReplay snapshot={gameState === GameState.BATTING ? replay : null}
             left={stance === Stance.LEFT} size={avatarSize} />
