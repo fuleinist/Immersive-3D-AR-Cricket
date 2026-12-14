@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# User-supplied avatar exports are local only.
+/public/avatars/*.glb
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
