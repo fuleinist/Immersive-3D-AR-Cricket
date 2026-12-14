@@ -46,6 +46,7 @@ await build({
   entryPoints: {
     'bat-transform.bundle': path.join(root, 'services', 'batTransform.ts'),
     'tracking-mode.bundle': path.join(root, 'services', 'trackingMode.ts'),
+    'bat-contact.bundle': path.join(root, 'services', 'shotPhysics.ts'),
   },
   bundle: true,
   format: 'esm',
@@ -57,6 +58,8 @@ await build({
 
 const { BatTransformSolver } = await import(pathToFileURL(path.join(cacheDir, 'bat-transform.bundle.mjs')).href);
 const { adaptSeatedLandmarks } = await import(pathToFileURL(path.join(cacheDir, 'tracking-mode.bundle.mjs')).href);
+const { BAT_BLADE_FRACTION, CREASE_Z, createSweptBatCollider, createImpactResult } =
+  await import(pathToFileURL(path.join(cacheDir, 'bat-contact.bundle.mjs')).href);
 const THREE = await import('three');
 
 let failures = 0;
@@ -309,6 +312,93 @@ function worldLandmarks() {
   l[24] = { x: -0.12, y: 0, z: 0, visibility: 0.95 };
   return l;
 }
+
+// Replay a fixed delivery, independent of the solved blade. As in Avatar,
+// a half-turn around Y takes the local grip, toe and face into pitch space.
+function straightDrive(hand, line, speed, visibility = 0.95, support = 0.95) {
+  const bat = new BatTransformSolver();
+  const collider = createSweptBatCollider();
+  const out = createImpactResult();
+  const yaw = new THREE.Quaternion().setFromAxisAngle(v(0, 1, 0), Math.PI);
+  const pos = v(), q = new THREE.Quaternion();
+  const dt = 1 / 30;
+  for (let frame = -5; frame <= 1; frame++) {
+    const l = worldLandmarks();
+    // World landmarks are Y-down, with the hip midpoint at zero.
+    for (const k of [11, 12, 13, 14]) l[k].y *= -1;
+    const w = hand === 'right' ? 16 : 15;
+    const z = -0.25 - speed * frame * dt;
+    l[w] = { x: 0, y: 0.06, z, visibility };
+    l[hand === 'right' ? 15 : 16] = { x: 0.025, y: -0.05, z, visibility: support };
+    const j = jointsFromLandmarks(l, mapWorld);
+    bat.notePoseFrame(j, hand, dt, visibility, support);
+    assert.ok(bat.solve(j, hand, pos, q));
+    assert.ok(pos.distanceTo(mapWorld(l[w])) < CLOSE_TOL);
+    collider.beginFrame(bat.gripVisibility, (frame + 5) * dt * 1000);
+    collider.swingBlend = bat.swingBlend;
+    pos.applyQuaternion(yaw).add(v(0, SIZE, CREASE_Z));
+    q.premultiply(yaw);
+    const blade = v(0, 1, 0).applyQuaternion(q);
+    const face = v(0, 0, 1).applyQuaternion(q);
+    assert.ok(blade.y < -0.95, `blade not down: ${blade.y}`);
+    assert.ok(face.z < -0.95, `face not toward bowler: ${face.z}`);
+    const sample = collider.sample;
+    Object.assign(sample.gripWorld, pos);
+    Object.assign(sample.toeWorld, pos.clone().addScaledVector(blade, BAT_BLADE_FRACTION * SIZE));
+    Object.assign(sample.faceNormalWorld, face);
+    const ball = v(line, 0.36, CREASE_Z - 0.25 * SIZE + 18 * frame * dt);
+    if (collider.test(dt, ball, v(0, 0, 18), 0.036, 0.06 * SIZE, 0.05 * SIZE, out)) {
+      assert.ok(out.exitVelocity.z < 0, 'delivery must travel back up the pitch');
+      return true;
+    }
+  }
+  return false;
+}
+
+for (const hand of ['right', 'left']) {
+  report(`${hand}: held and forward blade-down drives hit on line and miss off line`, () => {
+    for (const speed of [0, 1.5]) {
+      assert.equal(straightDrive(hand, 0, speed), true);
+      assert.equal(straightDrive(hand, 0.3, speed), false);
+      // Partial grip occlusion in shot 04, 21.50s: the upper hand is still clear.
+      assert.equal(straightDrive(hand, 0, speed, 0.39, 0.63), true);
+    }
+  });
+}
+
+report('a missing, separated or raised grip cannot borrow visibility from the other hand', () => {
+  const bat = new BatTransformSolver();
+  const j = stanceJoints();
+  const pos = v(), q = new THREE.Quaternion();
+  for (const [top, visibility] of [
+    [v(0.1, 0.23, -0.28), 0.05],
+    [v(-0.25, 0.23, -0.28), 0.39],
+    [v(0.1, 0.23, 0.1), 0.39],
+    [v(0.1, 0, -0.28), 0.39],
+  ]) {
+    j.lWrist = top;
+    bat.notePoseFrame(j, 'right', 1 / 30, visibility, 0.95);
+    assert.ok(bat.solve(j, 'right', pos, q));
+    assert.equal(bat.gripVisibility, visibility);
+    assert.ok(q.angleTo(solve(j, 'right').quat) < 1e-7);
+  }
+});
+
+report('depth dropout releases the blade gradually without preserving contact confidence', () => {
+  const bat = new BatTransformSolver();
+  const j = stanceJoints();
+  const pos = v(), q = new THREE.Quaternion();
+  j.lWrist.set(0.1, 0.23, -0.28);
+  bat.notePoseFrame(j, 'right', 1 / 30, 0.39, 0.63);
+  j.lWrist.z += 0.35;
+  bat.notePoseFrame(j, 'right', 1 / 30, 0.39, 0.63);
+  assert.ok(bat.solve(j, 'right', pos, q));
+  assert.ok(v(0, 1, 0).applyQuaternion(q).y < -0.9);
+  assert.equal(bat.gripVisibility, 0.39);
+  bat.resetSwing();
+  assert.ok(bat.solve(j, 'right', pos, q));
+  assert.ok(q.angleTo(solve(j, 'right').quat) < 1e-7);
+});
 
 report('standing world landmarks: anchor + 90° survive the renderer mapping', () => {
   const lms = worldLandmarks();
