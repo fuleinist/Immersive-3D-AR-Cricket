@@ -35,6 +35,7 @@ import { Vector3, Mesh } from 'three';
 
 const sceneFlags = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
 const CoachingReplay = React.lazy(() => import('./CoachingReplay'));
+const SpectatorCrowd = React.lazy(() => import('./SpectatorCrowd'));
 
 interface FollowCamTrigger {
   landingX: number;
@@ -231,6 +232,9 @@ export const Scene: React.FC<SceneProps> = ({
       {/* Visual-only cricket ground. Outside Physics: the invisible cannon
           plane inside Pitch keeps the ground physics body unchanged. */}
       <CricketGround />
+      {sceneFlags.get('crowd') === 'on' && (
+        <React.Suspense fallback={null}><SpectatorCrowd /></React.Suspense>
+      )}
 
       {/* Visual-only run-up telegraph: the sightscreen behind the bowler's arm,
           the bowler, and (EASY only) the landing ring. All read the bowler
