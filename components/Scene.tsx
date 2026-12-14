@@ -33,6 +33,9 @@ import {
 } from '../services/followCam';
 import { Vector3, Mesh } from 'three';
 
+const sceneFlags = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
+const CoachingReplay = React.lazy(() => import('./CoachingReplay'));
+
 interface FollowCamTrigger {
   landingX: number;
   landingZ: number;
@@ -258,6 +261,12 @@ export const Scene: React.FC<SceneProps> = ({
           <ReplayCamRig />
           <HawkEyeReplay snapshot={replay} legSign={legSign} />
         </>
+      )}
+      {sceneFlags.get('coach') === 'on' && (
+        <React.Suspense fallback={null}>
+          <CoachingReplay snapshot={gameState === GameState.BATTING ? replay : null}
+            left={stance === Stance.LEFT} size={avatarSize} />
+        </React.Suspense>
       )}
 
       {/* Contact shadows re-render the whole scene from below every frame;
