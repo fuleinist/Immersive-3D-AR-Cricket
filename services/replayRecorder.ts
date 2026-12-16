@@ -289,15 +289,19 @@ function ballAtZ(rec: ReplayRecorder, z: number, out: BallPoint): boolean {
   return false;
 }
 
-/** Index of the first bounce: a local minimum of ball height near the pitch. */
-function findBounceIndex(rec: ReplayRecorder): number {
-  const n = rec.ballCount;
+/** Shared by the live mark (only the newest triple) and frozen replay. */
+export function isBounce(rec: ReplayRecorder, i: number): boolean {
+  if (i < 1 || i + 1 >= rec.ballCount) return false;
   const b = rec.ballTrack;
-  for (let i = 1; i < n - 1; i += 1) {
-    const y0 = b[rec.ballBase(i - 1) + 1];
-    const y1 = b[rec.ballBase(i) + 1];
-    const y2 = b[rec.ballBase(i + 1) + 1];
-    if (y1 <= y0 && y1 < y2 && y1 < 0.3) return i;
+  const y0 = b[rec.ballBase(i - 1) + 1];
+  const y1 = b[rec.ballBase(i) + 1];
+  const y2 = b[rec.ballBase(i + 1) + 1];
+  return y1 <= y0 && y1 < y2 && y1 < 0.3;
+}
+
+function findBounceIndex(rec: ReplayRecorder): number {
+  for (let i = 1; i < rec.ballCount - 1; i += 1) {
+    if (isBounce(rec, i)) return i;
   }
   return -1;
 }

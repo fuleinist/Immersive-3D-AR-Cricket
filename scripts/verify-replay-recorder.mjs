@@ -46,7 +46,7 @@ async function loadModule(relPath) {
       outfile,
       logLevel: 'silent',
     });
-  } catch (e) {
+  } catch {
     const ts = await import('typescript');
     const source = await fs.readFile(path.join(root, relPath), 'utf8');
     const js = ts.transpileModule(source, {
@@ -73,6 +73,21 @@ const {
 } = rr;
 const { CREASE_Z, SWEET_SPOT_U, sweetSpotQuality, computeBounceSpinImpulse, createVec3 } = phys;
 const { RELEASE_Y, RELEASE_Z, BALL_LINEAR_DAMPING } = tl;
+
+{
+  const rec = new ReplayRecorder();
+  const input = { hit: false, contactX: 0, contactY: 0, contactZ: 0, leanX: 0 };
+  for (const heights of [[1, 0.05, 0.3, 0.08, 0.4], [1, 0.9, 0.8]]) {
+    rec.reset(0);
+    let first = null;
+    heights.forEach((height, i) => {
+      rec.recordBall(0, height, i - 6, i * 20);
+      if (first === null && rr.isBounce(rec, i - 1)) first = i - 1;
+    });
+    assert.equal(first, heights.length === 5 ? 1 : null);
+    assert.equal(buildReplaySnapshot(rec, input).bounce?.index ?? null, first);
+  }
+}
 
 let failures = 0;
 const report = (name, fn) => {
