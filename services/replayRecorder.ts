@@ -130,6 +130,8 @@ export interface ReplayInput {
 }
 
 export interface ReplaySnapshot {
+  fieldReview?: import('./fieldingSim').FieldReview | null;
+  fieldView?: boolean;
   /** x, y, z per point, oldest first. */
   ballPath: Float32Array;
   ballPoints: number;

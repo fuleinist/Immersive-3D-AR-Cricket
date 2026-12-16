@@ -65,7 +65,7 @@ async function loadModule(relPath) {
       outfile,
       logLevel: 'silent',
     });
-  } catch (e) {
+  } catch {
     await transpileToCache('services/shotPhysics.ts');
     const ts = await import('typescript');
     const source = await fs.readFile(path.join(root, relPath), 'utf8');
@@ -169,6 +169,12 @@ check('gap-shot', () => {
     const { gapDeg, bisectorDeg } = widestGap(FIELD_PRESETS[id]);
     const a = deg2rad(bisectorDeg);
     const v = { x: 50 * Math.sin(a), y: 0, z: -50 * Math.cos(a) };
+    const rolling = simulateFielding({ ...CONTACT, z: 0 }, v, id);
+    assert.equal(rolling.outcome, 'FOUR');
+    assert.equal(rolling.review.end.y, 0);
+    assert.ok(Math.abs(radiusOf(rolling.review.end) - BOUNDARY_M) < 0.00001);
+    assert.ok(radiusOf(rolling.review.samples.at(-2)) < BOUNDARY_M);
+    assert.ok(radiusOf(rolling.review.samples.at(-1)) >= BOUNDARY_M);
     const res = simulateFielding(CONTACT, v, id);
     assert.ok(
       res.outcome === 'FOUR' || res.outcome === 'SIX',
@@ -186,6 +192,7 @@ check('blocked-shot', () => {
   const d = Math.hypot(dx, dz);
   const v = { x: 26 * (dx / d), y: 0, z: 26 * (dz / d) };
   const res = simulateFielding(CONTACT, v, 'warne-1993');
+  assert.equal(res.review, null);
   assert.ok(
     res.outcome !== 'FOUR' && res.outcome !== 'SIX',
     `flat 26 m/s at cover read ${res.outcome} (intercept ${res.interceptTimeS})`,
@@ -205,6 +212,9 @@ check('six', () => {
     z: -SPEED * Math.cos(e) * Math.cos(a),
   };
   const res = simulateFielding(CONTACT, v, 'lee-2002');
+  assert.ok(res.review.end.y > 0);
+  assert.ok(Math.abs(radiusOf(res.review.end) - BOUNDARY_M) < 0.00001);
+  assert.ok(res.review.samples.length <= 121);
   assert.ok(
     res.outcome === 'SIX' && res.runs === 6 && res.carryM >= BOUNDARY_M,
     `lofted shot read ${res.outcome}, runs ${res.runs}, carry ${res.carryM.toFixed(2)} m`,
@@ -222,6 +232,10 @@ check('caught', () => {
   const LIFT = 4.0;
   const v = { x: SPEED * (dx / d), y: LIFT, z: SPEED * (dz / d) };
   const res = simulateFielding(CONTACT, v, 'wasim-1992');
+  assert.equal(res.review.catcher, res.caughtById);
+  assert.equal(res.review.end.t, res.interceptTimeS);
+  assert.deepEqual(sim.reviewPoint(res.review, 2), res.review.samples.at(-1));
+  assert.equal(sim.reviewPoint({ ...res.review, samples: [] }, 2), null);
   assert.ok(
     res.outcome === 'CAUGHT' && res.runs === 0 && res.caughtById === 'slip-1',
     `uppish ball to slip-1 read ${res.outcome}, runs ${res.runs}, caughtById ${res.caughtById}`,
