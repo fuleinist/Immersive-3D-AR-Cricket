@@ -147,6 +147,8 @@ export interface ReplaySnapshot {
   bladePoints: number;
   diagnostics: ReplayDiagnostics;
   ghost: GhostBat;
+  /** Read the short follow-through only on demand, before the next reset. */
+  inspectFrames?: () => import('./inspection').ContactFrame[];
 }
 
 export type CalloutTone = 'good' | 'warn' | 'bad';
@@ -194,6 +196,23 @@ export class ReplayRecorder {
   private originMs = 0;
   private lastBallRel = Number.NEGATIVE_INFINITY;
   private lastBatRel = Number.NEGATIVE_INFINITY;
+  followThrough: ReplayRecorder | null = null;
+
+  /** Keep outgoing motion out of the delivery track and its first-bounce search. */
+  startFollowThrough(): ReplayRecorder {
+    const copy = new ReplayRecorder();
+    copy.ballTrack.set(this.ballTrack);
+    copy.batTrack.set(this.batTrack);
+    copy.originMs = this.originMs;
+    copy.ballHead = this.ballHead;
+    copy.ballN = this.ballN;
+    copy.batHead = this.batHead;
+    copy.batN = this.batN;
+    copy.lastBallRel = this.lastBallRel;
+    copy.lastBatRel = this.lastBatRel;
+    this.followThrough = copy;
+    return copy;
+  }
 
   get ballCount(): number { return this.ballN; }
   get batCount(): number { return this.batN; }
@@ -202,6 +221,7 @@ export class ReplayRecorder {
 
   /** Starts a new delivery. Counters go back to zero; the buffers are reused. */
   reset(originMs: number): void {
+    this.followThrough = null;
     this.ballHead = 0;
     this.ballN = 0;
     this.batHead = 0;
