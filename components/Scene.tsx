@@ -118,14 +118,7 @@ export const Scene: React.FC<SceneProps> = ({
   const followCamRef = useRef<FollowCamTrigger | null>(null);
 
   const handleHit = (vel: Vector3, pos: Vector3) => {
-    // The exit velocity is the true 3D velocity the swept collider produced, so
-    // both the speed and the launch elevation are real numbers now (defect 2:
-    // the old handler never set the ball's velocity at all).
     const speed = vel.length() * 3.6; // km/h
-    const horizontal = Math.hypot(vel.x, vel.z);
-    const elevationDeg = horizontal > 1e-6
-      ? (Math.atan2(vel.y, horizontal) * 180) / Math.PI
-      : 0;
 
     // Scoring is the fielding model, not a scalar guess: the same exit velocity
     // feeds the drag flight, the catch window, the rope and the fielder closing
@@ -234,7 +227,7 @@ export const Scene: React.FC<SceneProps> = ({
           plane inside Pitch keeps the ground physics body unchanged. */}
       <CricketGround />
       {sceneFlags.get('crowd') === 'on' && (
-        <React.Suspense fallback={null}><SpectatorCrowd /></React.Suspense>
+        <React.Suspense fallback={null}><SpectatorCrowd boundary={followCamRef} /></React.Suspense>
       )}
 
       {/* Visual-only run-up telegraph: the sightscreen behind the bowler's arm,
