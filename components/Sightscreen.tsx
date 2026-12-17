@@ -13,6 +13,6 @@ import {
 export const Sightscreen: React.FC = () => (
   <mesh position={[0, SIGHTSCREEN_HEIGHT / 2, SIGHTSCREEN_Z]}>
     <boxGeometry args={[SIGHTSCREEN_WIDTH, SIGHTSCREEN_HEIGHT, 0.1]} />
-    <meshStandardMaterial color="#f1f5f9" roughness={0.95} metalness={0} />
+    <meshBasicMaterial color="#f1f5f9" toneMapped={false} />
   </mesh>
 );

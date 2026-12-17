@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Physics, usePlane } from '@react-three/cannon';
 import { Environment, PerspectiveCamera, ContactShadows, OrbitControls } from '@react-three/drei';
+import { Venue } from './Venue';
 import { Avatar } from './Avatar';
 import { Ball } from './Ball';
 import { BallTrail } from './BallTrail';
@@ -187,8 +188,7 @@ export const Scene: React.FC<SceneProps> = ({
         gameState={gameState}
       />
       
-      <ambientLight intensity={0.7} />
-      <directionalLight position={[10, 15, 10]} intensity={2} castShadow shadow-mapSize={[1024, 1024]} />
+      <Venue dusk={sceneFlags.get('light') === 'dusk'} />
       <Environment preset="park" />
 
       <Physics gravity={[0, -9.8, 0]}>
