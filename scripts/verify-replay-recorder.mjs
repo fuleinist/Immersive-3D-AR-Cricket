@@ -59,6 +59,32 @@ async function loadModule(relPath) {
 }
 
 const rr = await loadModule('services/replayRecorder.ts');
+const { contactFrames, retainLength } = await loadModule('services/inspection.ts');
+{
+  const rec = new rr.ReplayRecorder();
+  rec.reset(1000);
+  for (let i = 0; i < 4; i++) rec.recordBall(0, 1, i - 1, 1000 + 20 * i);
+  const miss = contactFrames(rec, 22.6);
+  assert.equal(miss[2].ms, 0);
+  assert.equal(miss[2].blade, null);
+  rec.recordBat(0, 1, 0, 0, 0, 0, 1010);
+  rec.recordBat(2, 1, 0, 2, 0, 0, 1030);
+  const hit = contactFrames(rec, 20, { x: 1, y: 0.5, z: 0 });
+  assert.deepEqual(hit.map(f => f.ms), [-20, 0, 20, 40]);
+  assert.equal(hit[1].blade.grip.x, hit[1].ball.x);
+  assert.equal(hit[2].blade, null, 'no extrapolation');
+  const tail = rec.startFollowThrough();
+  tail.recordBall(0, 1, 3, 1080);
+  assert.equal(rec.ballCount, 4);
+  assert.equal(tail.ballCount, 5);
+  rec.reset(2000);
+  assert.equal(rec.followThrough, null);
+  let lengths = [];
+  for (let i = 0; i < 7; i++) lengths = retainLength(lengths, 'MISS', i === 6 ? null : { x: 0, z: -2 });
+  assert.deepEqual(lengths.map(row => row.number), [2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(lengths[0].bounce, lengths[1].bounce);
+  assert.equal(lengths[5].bounce, null);
+}
 const phys = await loadModule('services/shotPhysics.ts');
 const tl = await loadModule('services/bowlerTimeline.ts');
 const { FAMOUS_DELIVERIES } = await loadModule('data/famousDeliveries.ts');

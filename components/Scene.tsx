@@ -27,6 +27,7 @@ import { BallTrail as BallTrailModel } from '../services/impactJuice';
 import { createBowlerClock } from '../services/bowlerTimeline';
 import { ReplayRecorder, buildReplaySnapshot, type ReplaySnapshot } from '../services/replayRecorder';
 import { getIdealShotLean } from '../data/coaching';
+import { contactFrames } from '../services/inspection';
 import {
   BASE_CAMERA,
   FOLLOW_CAM_DURATION_S,
@@ -50,6 +51,7 @@ interface FollowCamTrigger {
 const FOLLOW_CAM_POSE: FollowCamPose = { ...BASE_CAMERA };
 
 interface SceneProps {
+  inspection?: React.ReactNode;
   poseLandmarks: React.MutableRefObject<PoseLandmarkFrame | null>;
   gameState: GameState;
   stance: Stance;
@@ -75,6 +77,7 @@ interface SceneProps {
 }
 
 export const Scene: React.FC<SceneProps> = ({
+  inspection,
   poseLandmarks,
   gameState,
   stance,
@@ -103,14 +106,23 @@ export const Scene: React.FC<SceneProps> = ({
   // the outcome handlers below freeze it into a ReplaySnapshot once per delivery.
   const recorder = useMemo(() => new ReplayRecorder(), []);
   const legSign = stance === Stance.LEFT ? -1 : 1;
-  const captureReplay = (hit: boolean, contact?: Vector3): ReplaySnapshot =>
-    buildReplaySnapshot(recorder, {
+  const captureReplay = (hit: boolean, contact?: Vector3): ReplaySnapshot => {
+    const snapshot = buildReplaySnapshot(recorder, {
       hit,
       contactX: contact?.x ?? 0,
       contactY: contact?.y ?? 0,
       contactZ: contact?.z ?? 0,
       leanX: getIdealShotLean(delivery) * legSign,
     });
+    if (snapshot.diagnostics.ballCrossed) {
+      const time = hit ? recorder.ballTrack[recorder.ballBase(recorder.ballCount - 1) + 3]
+        : snapshot.diagnostics.ballCrossMs;
+      const point = contact?.clone();
+      const track = hit ? recorder.startFollowThrough() : recorder;
+      snapshot.inspectFrames = () => contactFrames(track, time, point);
+    }
+    return snapshot;
+  };
 
   // The delivery clock: Ball starts it, Bowler and PitchTargetRing read it.
   const bowlerClock = useMemo(createBowlerClock, []);
@@ -191,6 +203,8 @@ export const Scene: React.FC<SceneProps> = ({
       <Venue dusk={sceneFlags.get('light') === 'dusk'} />
       <Environment preset="park" />
 
+      {inspection}
+      <group visible={!inspection}>
       <Physics gravity={[0, -9.8, 0]}>
         {shouldShowAvatar && (
            <Avatar
@@ -223,6 +237,7 @@ export const Scene: React.FC<SceneProps> = ({
         <Stumps impact={impact} impactKey={impactKey} resetTrigger={resetTrigger} />
         <Pitch />
       </Physics>
+      </group>
 
       {/* Visual-only cricket ground. Outside Physics: the invisible cannon
           plane inside Pitch keeps the ground physics body unchanged. */}

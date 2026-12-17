@@ -113,6 +113,7 @@ export const Ball: React.FC<BallProps> = ({
   const hasHitRef = useRef(false);
   const pitchedRef = useRef(false);
   const outcomeFiredRef = useRef(false);
+  const recordUntil = useRef(0);
   const liveRef = useRef(false);
   // True from the start of the run-up until the release: the ball rides the hand.
   const heldRef = useRef(false);
@@ -139,6 +140,7 @@ export const Ball: React.FC<BallProps> = ({
     hasHitRef.current = false;
     pitchedRef.current = false;
     outcomeFiredRef.current = false;
+    recordUntil.current = 0;
     liveRef.current = false;
     heldRef.current = false;
     batFrame.current.collider.resetHistory();
@@ -217,15 +219,16 @@ export const Ball: React.FC<BallProps> = ({
     const state = batFrame.current;
     const { pos, vel, prevPos, prevVel, impact, stump, bounce, exitVelocity, contactPoint } = scratch;
 
-    // Replay recorder: the ball centre and the published bat blade, until the
-    // outcome fires. Written before the contact tests so the frame that decides
+    // The score snapshot freezes at the outcome. Retain a short follow-through
+    // for explicit inspection. Written before contact tests so the frame that decides
     // the outcome is in the ring when the outcome handler reads it. Numbers go
     // into preallocated Float32Arrays; nothing is allocated here.
-    if (!hasHitRef.current && !outcomeFiredRef.current) {
-      recorder.recordBall(pos.x, pos.y, pos.z, nowMs);
+    const track = outcomeFiredRef.current ? recorder.followThrough : recorder;
+    if (track && (!outcomeFiredRef.current || nowMs <= recordUntil.current)) {
+      track.recordBall(pos.x, pos.y, pos.z, nowMs);
       if (state.armed) {
         const bat = state.sample;
-        recorder.recordBat(
+        track.recordBat(
           bat.gripWorld.x, bat.gripWorld.y, bat.gripWorld.z,
           bat.toeWorld.x, bat.toeWorld.y, bat.toeWorld.z,
           bat.timestampMs,
@@ -256,6 +259,7 @@ export const Ball: React.FC<BallProps> = ({
       if (state.collider.test(dt, pos, vel, physicsRadius, state.halfWidth, state.halfThickness, impact)) {
         hasHitRef.current = true;
         outcomeFiredRef.current = true;
+        recordUntil.current = nowMs + 200;
 
         api.velocity.set(impact.exitVelocity.x, impact.exitVelocity.y, impact.exitVelocity.z);
         api.position.set(impact.contactPoint.x, impact.contactPoint.y, impact.contactPoint.z);

@@ -1,6 +1,8 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { WebcamPose } from './components/WebcamPose';
 import { Scene } from './components/Scene';
+import { InspectionControls, InspectionView, type Inspection } from './components/Inspection';
+import { retainLength, type LengthRecord } from './services/inspection';
 import { ResultCard } from './components/ResultCard';
 import { CommentaryOverlay } from './components/CommentaryOverlay';
 import { CalibrationOverlay } from './components/CalibrationOverlay';
@@ -82,6 +84,9 @@ const App: React.FC = () => {
   // The replay on screen right now (null between replays), and the timers that
   // show it, hide it and bring the next ball. Skip clears them and moves on.
   const [replay, setReplay] = useState<ReplaySnapshot | null>(null);
+  const [inspection, setInspection] = useState<Inspection | null>(null);
+  // A round only has five balls. Keep the last six across rounds in this session.
+  const [lengths, setLengths] = useState<LengthRecord[]>([]);
   const replayTimersRef = useRef<number[]>([]);
   const advanceRef = useRef<{ id: number; run: () => void } | null>(null);
 
@@ -284,6 +289,7 @@ const App: React.FC = () => {
     replayTimersRef.current = [];
     if (advanceRef.current) window.clearTimeout(advanceRef.current.id);
     advanceRef.current = null;
+    setInspection(null);
     setReplay(null);
   }, []);
   useEffect(() => clearReplayTimers, [clearReplayTimers]);
@@ -331,6 +337,7 @@ const App: React.FC = () => {
     const runs = runsForResult(result, detail);
     const caughtBy = detail?.caughtByLabel ?? null;
     const isLastDelivery = deliveryIndex >= FAMOUS_DELIVERIES.length - 1;
+    if (capture) setLengths(prev => retainLength(prev, result, capture.bounce));
 
     setHistory(prev => [...prev, { delivery, result, runs, speed, distance, contactZ, caughtBy: caughtBy ?? undefined, landingXZ: detail?.landingXZ, replay: capture?.diagnostics }]);
 
@@ -383,6 +390,23 @@ const App: React.FC = () => {
     advanceRef.current = { id, run };
   };
 
+  const inspect = (mode: Inspection['mode']) => {
+    const pending = advanceRef.current;
+    if (!pending || !replay) return;
+    if (mode === 'contact') {
+      const frames = replay.inspectFrames?.() ?? [];
+      const index = frames.findIndex(frame => frame.ms === 0);
+      if (index < 0) return;
+      setInspection({ mode, frames, index });
+    } else {
+      setInspection({ mode, selected: null });
+    }
+    // Preserve the pending transition (including the last-ball result card).
+    replayTimersRef.current.forEach(id => window.clearTimeout(id));
+    replayTimersRef.current = [];
+    window.clearTimeout(pending.id);
+  };
+
   // Skip the replay: hide it and go straight to the next ball.
   const skipReplay = useCallback(() => {
     const pending = advanceRef.current;
@@ -393,7 +417,7 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!replay) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
+      if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault();
         skipReplay();
       }
@@ -423,7 +447,9 @@ const App: React.FC = () => {
             avatarOffset={{ x: avatarOffsetX, y: avatarOffsetY }}
             lateralOffset={lateralOffsetRef}
             trackingMode={activeMode}
-            replay={replay}
+            replay={inspection ? null : replay}
+            inspection={inspection && <InspectionView view={inspection} left={stance === Stance.LEFT}
+              lengths={lengths} change={setInspection} />}
         />
       </div>
 
@@ -488,9 +514,14 @@ const App: React.FC = () => {
       />
 
       {/* Hawk-Eye replay: legend and skip. The 3D track, bats and pills are in the Scene. */}
-      {replay && gameState === GameState.BATTING && (
+      {inspection && <InspectionControls view={inspection} lengths={lengths} change={setInspection} next={skipReplay} />}
+      {replay && !inspection && gameState === GameState.BATTING && (
           <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-wrap items-center justify-center gap-x-4 gap-y-2 max-w-[calc(100vw-2rem)] bg-black/75 backdrop-blur-md border border-white/20 rounded-2xl px-4 py-2 text-xs text-gray-100">
               <span className="font-black tracking-widest text-yellow-400 uppercase">Hawk-Eye replay</span>
+              <button className="min-h-11 px-3 rounded-full bg-white/10 disabled:opacity-50"
+                disabled={!replay.inspectFrames} onClick={() => inspect('contact')}>Inspect contact</button>
+              <button className="min-h-11 px-3 rounded-full bg-white/10"
+                onClick={() => inspect('length')}>Lengths</button>
               <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded-full bg-sky-400" />In the air</span>
               <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded-full bg-amber-500" />After the bounce</span>
               <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded-full bg-yellow-300" />Your bat</span>
