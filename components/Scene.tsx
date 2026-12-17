@@ -228,7 +228,7 @@ export const Scene: React.FC<SceneProps> = ({
           plane inside Pitch keeps the ground physics body unchanged. */}
       <CricketGround />
       {sceneFlags.get('crowd') === 'on' && (
-        <React.Suspense fallback={null}><SpectatorCrowd /></React.Suspense>
+        <React.Suspense fallback={null}><SpectatorCrowd boundary={followCamRef} /></React.Suspense>
       )}
 
       {/* Visual-only run-up telegraph: the sightscreen behind the bowler's arm,

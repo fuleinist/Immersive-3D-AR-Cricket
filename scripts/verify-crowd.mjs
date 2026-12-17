@@ -83,10 +83,21 @@ const versions = () => [palette.version, fans.instanceMatrix.version, fans.insta
 const initial = versions();
 crowd.update(1.25);
 assert.equal(uniforms.seconds.value, 1.25);
+const wave = () => uniforms.wave.value.toArray();
+assert.deepEqual(wave(), [0, 0]);
+for (const x of [40, -40]) {
+  const event = { landingX: x, landingZ: -60, startMs: 1000 };
+  crowd.update(1.2, event, 1200);
+  assert.deepEqual(wave(), x > 0 ? [1, 0] : [0, 1]);
+  crowd.update(1.5, event, 1500);
+  assert.deepEqual(wave(), [1, 1]);
+  crowd.update(3, event, 3000);
+  assert.deepEqual(wave(), [0, 0], 'a later replay cannot restart the wave');
+}
 assert.deepEqual(versions(), initial, 'no per-frame texture or instance uploads');
 const resources = [palette, fans, tiers, fans.geometry, tiers.geometry, fans.material, tiers.material];
 const disposed = new Set();
 for (const resource of resources) resource.addEventListener('dispose', () => disposed.add(resource));
 crowd.dispose();
 assert.equal(disposed.size, resources.length);
-console.log('PASS  only clock uniform changes; all crowd resources released');
+console.log('PASS  clock and directional wave uniforms; all crowd resources released');

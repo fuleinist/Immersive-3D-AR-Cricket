@@ -10,6 +10,28 @@ const SEATS = 16;
 const SPACING = 1.35;
 const DEPTH = 1.5;
 const SECTIONS = [-0.35, 0.35]; // flank the sightscreen
+export interface BoundaryEvent {
+  landingX: number;
+  landingZ: number;
+  startMs: number;
+}
+
+// translateZ(-radius) places each section on (-sin(yaw), -cos(yaw)).
+// Project the confirmed bearing onto each section, not its screen-space side.
+function updateWave(wave: THREE.Vector2, event: BoundaryEvent | null, nowMs: number) {
+  wave.set(0, 0);
+  if (!event) return;
+  const { landingX: x, landingZ: z } = event;
+  const projection = (yaw: number) => -x * Math.sin(yaw) - z * Math.cos(yaw);
+  const first = projection(SECTIONS[0]) >= projection(SECTIONS[1]) ? 0 : 1;
+  for (let section = 0; section < SECTIONS.length; section++) {
+    const age = nowMs - event.startMs - (section === first ? 0 : 280);
+    if (age > 0 && age < 1100) {
+      wave.setComponent(section, THREE.MathUtils.smoothstep(age, 0, 180)
+        * (1 - THREE.MathUtils.smoothstep(age, 600, 1100)));
+    }
+  }
+}
 const SHIRTS = ['#ed805b', '#75badb', '#f4cf71', '#f8fafc', '#7bcdac', '#9474c5'];
 
 export function supportsCrowd(caps: Pick<THREE.WebGLCapabilities,
@@ -52,10 +74,11 @@ function bakeCheers(scene: THREE.Group, skeleton: THREE.Skeleton) {
 function crowdMaterial(palette: THREE.DataTexture) {
   return new THREE.ShaderMaterial({
     vertexColors: true,
-    uniforms: { palette: { value: palette }, seconds: { value: 0 } },
+    uniforms: { palette: { value: palette }, seconds: { value: 0 }, wave: { value: new THREE.Vector2() } },
     vertexShader: `
       uniform highp sampler2D palette;
       uniform float seconds;
+      uniform vec2 wave;
       attribute vec4 skinIndex;
       attribute vec4 skinWeight;
       varying vec3 shade;
@@ -70,13 +93,15 @@ function crowdMaterial(palette: THREE.DataTexture) {
 
       void main() {
         float id = float(gl_InstanceID);
-        float phase = fract(id * 0.618034 + seconds * (0.4 + 0.05 * mod(id, 5.0)));
+        float rise = gl_InstanceID < ${ROWS * SEATS} ? wave.x : wave.y;
+        float phase = fract(id * 0.618034 + seconds * (0.4 + 0.05 * mod(id, 5.0)) + rise * 0.45);
         int frame = int(phase * float(textureSize(palette, 0).y));
         mat4 skin = bone(skinIndex.x, frame) * skinWeight.x;
         if (skinWeight.y > 0.0) skin += bone(skinIndex.y, frame) * skinWeight.y;
         if (skinWeight.z > 0.0) skin += bone(skinIndex.z, frame) * skinWeight.z;
         if (skinWeight.w > 0.0) skin += bone(skinIndex.w, frame) * skinWeight.w;
         mat4 pose = instanceMatrix * skin;
+        pose[3].y += rise * 0.35;
         vec3 n = normalize(mat3(pose) * normal);
         vec3 kit = color.r > 0.9 ? instanceColor : color.rgb;
         shade = kit * (0.65 + 0.35 * max(dot(n, normalize(vec3(1., 2., 1.))), 0.0));
@@ -140,7 +165,10 @@ export async function createSpectatorCrowd(bytes: ArrayBuffer) {
   }
   return {
     tiers, fans,
-    update(seconds: number) { fans.material.uniforms.seconds.value = seconds; },
+    update(seconds: number, event: BoundaryEvent | null = null, nowMs = 0) {
+      fans.material.uniforms.seconds.value = seconds;
+      updateWave(fans.material.uniforms.wave.value, event, nowMs);
+    },
     dispose() {
       palette.dispose();
       for (const mesh of [fans, tiers]) {

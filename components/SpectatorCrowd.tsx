@@ -1,9 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import type { Group } from 'three';
-import { createSpectatorCrowd, supportsCrowd } from '../services/crowdSkin';
+import { createSpectatorCrowd, supportsCrowd, type BoundaryEvent } from '../services/crowdSkin';
 
-export default function SpectatorCrowd() {
+export default function SpectatorCrowd({ boundary }: { boundary: React.RefObject<BoundaryEvent> }) {
   const gl = useThree(state => state.gl);
   const root = useRef<Group>(null);
   const crowd = useRef<Awaited<ReturnType<typeof createSpectatorCrowd>> | null>(null);
@@ -33,6 +33,6 @@ export default function SpectatorCrowd() {
       }
     };
   }, [gl]);
-  useFrame(({ clock }) => crowd.current?.update(clock.elapsedTime));
+  useFrame(({ clock }) => crowd.current?.update(clock.elapsedTime, boundary.current, performance.now()));
   return <group ref={root} name="spectator-stands" dispose={null} />;
 }
