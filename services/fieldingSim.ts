@@ -32,6 +32,42 @@ export interface FieldingResult {
   angleDeg: number;
   interceptTimeS: number | null;
   caughtById: string | null;
+  review: FieldReview | null;
+}
+
+type Sample = Vec3 & { t: number };
+export interface FieldReview {
+  catcher: string | null;
+  samples: Sample[];
+  end: Sample;
+}
+
+// Keep just the approach. The scoring distance starts at contact, but the
+// visible rope is centred on world zero: a score alone cannot prove a crossing.
+const WINDOW = 121;
+function approach(buffer: Float64Array, count: number): Sample[] {
+  const samples: Sample[] = [];
+  for (let i = Math.max(0, count - WINDOW); i < count; i++) {
+    const j = (i % WINDOW) * 4;
+    samples.push({ x: buffer[j], y: buffer[j + 1], z: buffer[j + 2], t: buffer[j + 3] });
+  }
+  return samples;
+}
+
+function between(a: Sample, b: Sample, u: number): Sample {
+  return {
+    x: a.x + u * (b.x - a.x), y: a.y + u * (b.y - a.y),
+    z: a.z + u * (b.z - a.z), t: a.t + u * (b.t - a.t),
+  };
+}
+
+export function reviewPoint(review: FieldReview, elapsed: number): Sample | null {
+  const { samples, end } = review;
+  if (samples.length < 2 || samples[0].t > end.t || samples[samples.length - 1].t < end.t) return null;
+  const t = Math.min(end.t, samples[0].t + elapsed);
+  if (t >= end.t) return end;
+  const i = Math.min(samples.length - 2, Math.floor(elapsed / STEP_S));
+  return between(samples[i], samples[i + 1], (t - samples[i].t) / STEP_S);
 }
 
 export const BOUNDARY_M = 65;
@@ -156,6 +192,10 @@ export function simulateFielding(
   const v: Vec3 = { x: exitVelocity.x, y: exitVelocity.y, z: exitVelocity.z };
 
   let t = 0;
+  const buffer = new Float64Array(4 * WINDOW);
+  let count = 0;
+  let inside = Math.hypot(p.x, p.z) < BOUNDARY_M;
+  let crossing: FieldReview | null = null;
   let carryM = 0;
   let firstBounce: { x: number; z: number } | null = null;
   const angleDeg = (Math.atan2(v.x, -v.z) * 180) / Math.PI;
@@ -173,6 +213,8 @@ export function simulateFielding(
     angleDeg,
     interceptTimeS,
     caughtById,
+    review: caughtById ? { catcher: caughtById, samples: approach(buffer, count), end: { ...p, t } }
+      : outcome === 'FOUR' || outcome === 'SIX' ? crossing : null,
   });
 
   while (t < MAX_FLIGHT_S) {
@@ -187,6 +229,26 @@ export function simulateFielding(
     p.y += v.y * STEP_S;
     p.z += v.z * STEP_S;
     t += STEP_S;
+
+    const j = (count++ % WINDOW) * 4;
+    buffer[j] = p.x;
+    buffer[j + 1] = Math.max(0, p.y);
+    buffer[j + 2] = p.z;
+    buffer[j + 3] = t;
+    const nextInside = p.x * p.x + p.z * p.z < BOUNDARY_M ** 2;
+    if (!crossing && inside && !nextInside && count >= 2) {
+      const samples = approach(buffer, count);
+      const a = samples[samples.length - 2], b = samples[samples.length - 1];
+      let lo = 0, hi = 1;
+      for (let k = 0; k < 16; k++) {
+        const mid = (lo + hi) / 2;
+        const point = between(a, b, mid);
+        if (Math.hypot(point.x, point.z) < BOUNDARY_M) lo = mid;
+        else hi = mid;
+      }
+      crossing = { catcher: null, samples, end: between(a, b, hi) };
+    }
+    inside = nextInside;
 
     if (firstBounce === null) {
       // Catch window, ahead of the boundary check of the same step.

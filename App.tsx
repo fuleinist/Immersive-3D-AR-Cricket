@@ -495,6 +495,12 @@ const App: React.FC = () => {
               <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded-full bg-amber-500" />After the bounce</span>
               <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded-full bg-yellow-300" />Your bat</span>
               <span className="flex items-center gap-1.5"><i className="w-3 h-3 rounded-full bg-emerald-400" />Ideal bat</span>
+              {replay.fieldReview && (
+                <button className="min-h-[44px] px-4 rounded-full bg-sky-200 text-black font-bold"
+                  onClick={() => setReplay({ ...replay, fieldView: !replay.fieldView })}>
+                  {replay.fieldView ? 'Back to crease' : replay.fieldReview.catcher ? 'View catch' : 'View rope'}
+                </button>
+              )}
               <button
                   onClick={skipReplay}
                   className="min-h-[44px] px-4 rounded-full bg-yellow-500 text-black font-bold uppercase tracking-wider focus:outline-none focus-visible:ring-2 focus-visible:ring-white"

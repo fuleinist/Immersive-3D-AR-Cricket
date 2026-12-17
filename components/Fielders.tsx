@@ -1,15 +1,19 @@
 import React, { useLayoutEffect, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import {
   CapsuleGeometry,
   InstancedMesh,
   Matrix4,
+  Mesh,
   MeshStandardMaterial,
   SphereGeometry,
 } from 'three';
-import { fieldersFor } from '../services/fieldingSim';
+import { fieldersFor, reviewPoint, type FieldReview } from '../services/fieldingSim';
+import { BASE_CAMERA } from '../services/followCam';
 
 interface FieldersProps {
   deliveryId: string;
+  review?: FieldReview | null;
 }
 
 // Stylized ~1.80 m cricketer proportions: capsule torso resting at y = 0 with a
@@ -43,10 +47,13 @@ const INSTANCE_MATRIX = new Matrix4();
  * and materials, costing 2 draw calls for all nine figures with zero per-frame
  * allocation and no physics bodies.
  */
-export const Fielders: React.FC<FieldersProps> = ({ deliveryId }) => {
+export const Fielders: React.FC<FieldersProps> = ({ deliveryId, review }) => {
   const fielders = fieldersFor(deliveryId);
   const bodyRef = useRef<InstancedMesh | null>(null);
   const headRef = useRef<InstancedMesh | null>(null);
+  const ball = useRef<Mesh>(null);
+  const camera = useThree(state => state.camera);
+  const start = useRef(0);
 
   useLayoutEffect(() => {
     const bodyMesh = bodyRef.current;
@@ -66,10 +73,58 @@ export const Fielders: React.FC<FieldersProps> = ({ deliveryId }) => {
 
     bodyMesh.instanceMatrix.needsUpdate = true;
     headMesh.instanceMatrix.needsUpdate = true;
-  }, [fielders]);
+    if (!review) return;
+    start.current = performance.now();
+    return () => {
+      camera.position.set(BASE_CAMERA.posX, BASE_CAMERA.posY, BASE_CAMERA.posZ);
+      camera.lookAt(BASE_CAMERA.targetX, BASE_CAMERA.targetY, BASE_CAMERA.targetZ);
+    };
+  }, [fielders, review, camera]);
+
+  useFrame(() => {
+    if (!review || !bodyRef.current || !headRef.current || !ball.current) return;
+    const { end, catcher } = review;
+    const elapsed = (performance.now() - start.current) / 2000; // half speed, then hold
+    const point = reviewPoint(review, elapsed);
+    const radius = Math.hypot(end.x, end.z) || 1;
+    const distance = catcher ? 5 : Math.max(5, end.y * 1.7 + 2);
+    // Tangent to the rope, framing both the event and the turf even for a high six.
+    camera.position.set(end.x - end.z / radius * distance, catcher ? 1.3 : 0.45, end.z + end.x / radius * distance);
+    camera.lookAt(end.x, catcher ? 1.15 : Math.max(0.48, end.y / 2), end.z);
+    ball.current.visible = !!point;
+    if (point) ball.current.position.set(point.x, Math.max(0.08, point.y), point.z);
+    if (!catcher) return;
+
+    const progress = point ? Math.min(1, elapsed / (end.t - review.samples[0].t)) : 0;
+    const steps = Math.min(1, progress / 0.75);
+    for (let i = 0; i < fielders.length; i++) {
+      const f = fielders[i];
+      const dx = end.x - f.x, dz = end.z - f.z;
+      const reach = f.id === catcher && point;
+      const x = f.x + (reach ? dx * steps : 0);
+      const z = f.z + (reach ? dz * steps : 0);
+      const jump = Math.max(0, (progress - 0.75) * 4);
+      const lift = reach ? Math.abs(Math.sin(2 * Math.PI * steps)) * 0.09 + jump * Math.max(0, end.y - 1.35) : 0;
+      const scale = reach ? 1 - steps * Math.max(0, 1 - end.y / 1.35) : 1;
+      INSTANCE_MATRIX.makeScale(1, scale, 1).setPosition(x, BODY_CENTER_Y * scale + lift, z);
+      bodyRef.current.setMatrixAt(i, INSTANCE_MATRIX);
+      // The figures are rotationally symmetric, so lean heads into the turn.
+      const turn = Math.min(1, elapsed * 6) * 0.12 / Math.max(1, Math.hypot(dx, dz));
+      INSTANCE_MATRIX.makeTranslation(x + dx * turn, BODY_HEIGHT * scale + HEAD_RADIUS + lift, z + dz * turn);
+      headRef.current.setMatrixAt(i, INSTANCE_MATRIX);
+    }
+    bodyRef.current.instanceMatrix.needsUpdate = true;
+    headRef.current.instanceMatrix.needsUpdate = true;
+  });
 
   return (
     <group name="fielders">
+      {review && (
+        <mesh ref={ball} visible={false} renderOrder={1}>
+          <sphereGeometry args={[0.08, 16, 12]} />
+          <meshBasicMaterial color="#d02025" depthTest={!review.catcher} />
+        </mesh>
+      )}
       <instancedMesh
         ref={bodyRef}
         args={[BODY_GEOMETRY, BODY_MATERIAL, fielders.length]}

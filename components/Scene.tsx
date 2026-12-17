@@ -146,7 +146,7 @@ export const Scene: React.FC<SceneProps> = ({
       runs: shot.runs,
       caughtByLabel: shot.caughtByLabel,
       landingXZ: shot.landingXZ,
-    }, captureReplay(true, pos));
+    }, { ...captureReplay(true, pos), fieldReview: shot.fielding.review });
   };
 
   const handleMiss = () => {
@@ -247,7 +247,7 @@ export const Scene: React.FC<SceneProps> = ({
       {/* Visual-only fielders for the current delivery preset. Outside Physics:
           fielding is resolved by services/fieldingSim.ts, so no rigid bodies
           are created. */}
-      <Fielders deliveryId={delivery.id} />
+      <Fielders deliveryId={delivery.id} review={replay?.fieldView ? replay.fieldReview : null} />
 
       {/* Flight path. Outside Physics: it is a display-only line and must not
           add a body to the world. */}
@@ -257,13 +257,13 @@ export const Scene: React.FC<SceneProps> = ({
 
       {/* Hawk-Eye replay: visual-only, outside Physics. The camera swings to a
           three-quarter view the player can orbit, and is restored afterwards. */}
-      {replay && gameState === GameState.BATTING && (
+      {replay && !replay.fieldView && gameState === GameState.BATTING && (
         <>
           <ReplayCamRig />
           <HawkEyeReplay snapshot={replay} legSign={legSign} coachSize={showCoach ? avatarSize : undefined} />
         </>
       )}
-      {showCoach && (
+      {showCoach && !replay?.fieldView && (
         <React.Suspense fallback={null}>
           <CoachingReplay snapshot={gameState === GameState.BATTING ? replay : null}
             left={stance === Stance.LEFT} size={avatarSize} />
