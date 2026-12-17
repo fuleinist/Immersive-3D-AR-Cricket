@@ -14,6 +14,7 @@ import {
 } from '../services/shotPhysics';
 import { BallTrail as BallTrailModel, HitStopGate } from '../services/impactJuice';
 import type { ReplayRecorder } from '../services/replayRecorder';
+import { heightCue } from './DeliveryCues';
 import {
   BALL_LINEAR_DAMPING,
   BowlerClock,
@@ -301,7 +302,7 @@ export const Ball: React.FC<BallProps> = ({
   });
 
   return (
-    <mesh ref={ref as any} castShadow>
+    <mesh ref={ref as React.RefObject<import('three').Mesh>} castShadow={!heightCue}>
       <sphereGeometry args={[visualRadius, 32, 32]} />
       <meshStandardMaterial color="#b91c1c" roughness={0.3} metalness={0.2} />
       {/* Swing tell: an angled white seam band that spins with the ball. */}

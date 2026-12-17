@@ -9,6 +9,7 @@ import { CricketGround } from './CricketGround';
 import { CreaseGuardZone } from './CreaseGuardZone';
 import { Fielders } from './Fielders';
 import { HawkEyeReplay } from './HawkEyeReplay';
+import { ClayMark, FlightOval, clayCue, heightCue } from './DeliveryCues';
 import { Bowler } from './Bowler';
 import { PitchTargetRing } from './PitchTargetRing';
 import { Sightscreen } from './Sightscreen';
@@ -118,14 +119,7 @@ export const Scene: React.FC<SceneProps> = ({
   const followCamRef = useRef<FollowCamTrigger | null>(null);
 
   const handleHit = (vel: Vector3, pos: Vector3) => {
-    // The exit velocity is the true 3D velocity the swept collider produced, so
-    // both the speed and the launch elevation are real numbers now (defect 2:
-    // the old handler never set the ball's velocity at all).
     const speed = vel.length() * 3.6; // km/h
-    const horizontal = Math.hypot(vel.x, vel.z);
-    const elevationDeg = horizontal > 1e-6
-      ? (Math.atan2(vel.y, horizontal) * 180) / Math.PI
-      : 0;
 
     // Scoring is the fielding model, not a scalar guess: the same exit velocity
     // feeds the drag flight, the catch window, the rope and the fielder closing
@@ -258,6 +252,8 @@ export const Scene: React.FC<SceneProps> = ({
       {/* Flight path. Outside Physics: it is a display-only line and must not
           add a body to the world. */}
       <BallTrail trail={trail} resetTrigger={resetTrigger} />
+      {clayCue && gameState === GameState.BATTING && <ClayMark recorder={recorder} />}
+      {heightCue && gameState === GameState.BATTING && !betweenBalls && <FlightOval recorder={recorder} />}
 
       {/* Hawk-Eye replay: visual-only, outside Physics. The camera swings to a
           three-quarter view the player can orbit, and is restored afterwards. */}
