@@ -32,8 +32,9 @@ import {
 interface BallProps {
   gameState: GameState;
   delivery: DeliveryScript;
-  /** The true 3D exit velocity and the world point where the blade met the ball. */
-  onHit: (velocity: Vector3, position: Vector3) => void;
+  /** The true 3D exit velocity, the world point where the blade met the ball,
+   *  and the sweet-spot quality of that contact (services/shotPhysics.ts). */
+  onHit: (velocity: Vector3, position: Vector3, quality: number) => void;
   /** The ball went through untouched: BEATEN. */
   onMiss: () => void;
   /** Stump-zone contact: BOWLED. */
@@ -270,7 +271,7 @@ export const Ball: React.FC<BallProps> = ({
         // so the shot still leaves the bat at the speed the fielding model used.
         exitVelocityRef.copy(exitVelocity);
         hitStop.begin(exitVelocity.length(), nowMs);
-        onHitRef.current(exitVelocity, contactPoint);
+        onHitRef.current(exitVelocity, contactPoint, impact.quality);
       }
     }
 
