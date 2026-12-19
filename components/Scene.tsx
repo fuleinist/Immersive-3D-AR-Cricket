@@ -24,6 +24,11 @@ import { resolveShot } from '../services/shotOutcome';
 import type { ShotOutcomeDetail } from '../services/shotOutcome';
 import { resolveStumpImpact, type StumpImpactState } from '../services/stumpImpact';
 import { BallTrail as BallTrailModel } from '../services/impactJuice';
+import {
+  ContactShakeGate,
+  flashIntensity,
+  type ShakeOffset,
+} from '../services/contactFeedback';
 import { createBowlerClock } from '../services/bowlerTimeline';
 import { ReplayRecorder, buildReplaySnapshot, type ReplaySnapshot } from '../services/replayRecorder';
 import { getIdealShotLean } from '../data/coaching';
@@ -34,7 +39,7 @@ import {
   followCamPose,
   type FollowCamPose,
 } from '../services/followCam';
-import { Vector3, Mesh } from 'three';
+import { Vector3, Mesh, MeshBasicMaterial } from 'three';
 
 const sceneFlags = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
 const showCoach = sceneFlags.get('coach') === 'on';
@@ -45,6 +50,14 @@ interface FollowCamTrigger {
   landingX: number;
   landingZ: number;
   startMs: number;
+}
+
+interface ContactFlashState {
+  x: number;
+  y: number;
+  z: number;
+  startMs: number;
+  quality: number;
 }
 
 // Reused on every active frame by FollowCamRig so the render loop allocates nothing.
@@ -131,7 +144,20 @@ export const Scene: React.FC<SceneProps> = ({
   // cleared on completion, delivery reset, or leaving the batting phase.
   const followCamRef = useRef<FollowCamTrigger | null>(null);
 
-  const handleHit = (vel: Vector3, pos: Vector3) => {
+  // Contact feedback (issue #38 Phase 5): the shake gate is pure state, the
+  // offset target is reused every frame, and the flash records the contact
+  // point and start time for the ContactFlash component below.
+  const shake = useMemo(() => new ContactShakeGate(), []);
+  const shakeOffset = useMemo<ShakeOffset>(() => ({ x: 0, y: 0, z: 0 }), []);
+  const flashRef = useRef<ContactFlashState | null>(null);
+
+  // New delivery: clear any active shake and hide the flash.
+  useEffect(() => {
+    shake.reset();
+    flashRef.current = null;
+  }, [resetTrigger, shake]);
+
+  const handleHit = (vel: Vector3, pos: Vector3, quality: number) => {
     const speed = vel.length() * 3.6; // km/h
 
     // Scoring is the fielding model, not a scalar guess: the same exit velocity
@@ -159,6 +185,12 @@ export const Scene: React.FC<SceneProps> = ({
       caughtByLabel: shot.caughtByLabel,
       landingXZ: shot.landingXZ,
     }, { ...captureReplay(true, pos), fieldReview: shot.fielding.review });
+
+    // Contact feedback: pair the outcome with a micro camera shake and a flash
+    // at the contact point, both scaled by how middled the shot was.
+    const nowMs = performance.now();
+    shake.begin(quality, nowMs);
+    flashRef.current = { x: pos.x, y: pos.y, z: pos.z, startMs: nowMs, quality };
   };
 
   const handleMiss = () => {
@@ -198,6 +230,9 @@ export const Scene: React.FC<SceneProps> = ({
         triggerRef={followCamRef}
         resetTrigger={resetTrigger}
         gameState={gameState}
+        shake={shake}
+        shakeOffset={shakeOffset}
+        cameraOwned={Boolean(replay && !replay.fieldView && gameState === GameState.BATTING)}
       />
       
       <Venue dusk={sceneFlags.get('light') === 'dusk'} />
@@ -267,6 +302,10 @@ export const Scene: React.FC<SceneProps> = ({
       {/* Flight path. Outside Physics: it is a display-only line and must not
           add a body to the world. */}
       <BallTrail trail={trail} resetTrigger={resetTrigger} />
+
+      {/* Contact flash. Outside Physics: a display-only emissive sphere at the
+          bat contact point, driven by flashIntensity. */}
+      <ContactFlash flashRef={flashRef} />
       {clayCue && gameState === GameState.BATTING && <ClayMark recorder={recorder} />}
       {heightCue && gameState === GameState.BATTING && !betweenBalls && <FlightOval recorder={recorder} />}
 
@@ -333,12 +372,22 @@ interface FollowCamRigProps {
   triggerRef: React.MutableRefObject<FollowCamTrigger | null>;
   resetTrigger: number;
   gameState: GameState;
+  /** Contact shake gate (services/contactFeedback.ts), advanced every frame. */
+  shake: ContactShakeGate;
+  /** Preallocated offset target written by shake.advance each frame. */
+  shakeOffset: ShakeOffset;
+  /** True while a Hawk-Eye replay is showing: the replay camera and
+   *  OrbitControls own the view, so this rig must not touch it. */
+  cameraOwned?: boolean;
 }
 
 const FollowCamRig: React.FC<FollowCamRigProps> = ({
   triggerRef,
   resetTrigger,
   gameState,
+  shake,
+  shakeOffset,
+  cameraOwned = false,
 }) => {
   const { camera } = useThree();
   const hasMovedRef = useRef(false);
@@ -364,32 +413,116 @@ const FollowCamRig: React.FC<FollowCamRigProps> = ({
   }, [gameState, camera, triggerRef]);
 
   useFrame(() => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-
-    if (gameState !== GameState.BATTING) {
-      triggerRef.current = null;
-      if (hasMovedRef.current) restoreBase();
+    // The replay camera and OrbitControls own the view while a Hawk-Eye replay
+    // shows: leave it alone and drop any pending shake.
+    if (cameraOwned) {
+      if (shake.isActive) shake.reset();
       return;
     }
 
-    const elapsedS = (performance.now() - trigger.startMs) / 1000;
-    const pose = followCamPose(
-      elapsedS,
-      trigger.landingX,
-      trigger.landingZ,
-      FOLLOW_CAM_POSE,
-    );
-    camera.position.set(pose.posX, pose.posY, pose.posZ);
-    camera.lookAt(pose.targetX, pose.targetY, pose.targetZ);
+    const nowMs = performance.now();
+    const trigger = triggerRef.current;
 
-    if (elapsedS >= FOLLOW_CAM_DURATION_S) {
-      triggerRef.current = null;
-      hasMovedRef.current = false;
-    } else {
-      hasMovedRef.current = true;
+    if (trigger) {
+      if (gameState !== GameState.BATTING) {
+        triggerRef.current = null;
+        if (hasMovedRef.current) restoreBase();
+        return;
+      }
+
+      const elapsedS = (nowMs - trigger.startMs) / 1000;
+      const pose = followCamPose(
+        elapsedS,
+        trigger.landingX,
+        trigger.landingZ,
+        FOLLOW_CAM_POSE,
+      );
+      // Identical to the plain follow-cam when the shake offset is zero.
+      shake.advance(nowMs, shakeOffset);
+      camera.position.set(
+        pose.posX + shakeOffset.x,
+        pose.posY + shakeOffset.y,
+        pose.posZ + shakeOffset.z,
+      );
+      camera.lookAt(pose.targetX, pose.targetY, pose.targetZ);
+
+      if (elapsedS >= FOLLOW_CAM_DURATION_S) {
+        triggerRef.current = null;
+        hasMovedRef.current = false;
+      } else {
+        hasMovedRef.current = true;
+      }
+      return;
     }
+
+    // No follow-cam running: the shake alone can still move the base view.
+    const active = shake.advance(nowMs, shakeOffset);
+    const ended = shake.consumeEnded();
+    if (!active && !ended) return;
+
+    camera.position.set(
+      BASE_CAMERA.posX + shakeOffset.x,
+      BASE_CAMERA.posY + shakeOffset.y,
+      BASE_CAMERA.posZ + shakeOffset.z,
+    );
+    camera.lookAt(BASE_CAMERA.targetX, BASE_CAMERA.targetY, BASE_CAMERA.targetZ);
+    hasMovedRef.current = true;
   });
 
   return null;
+};
+
+/**
+ * Contact flash (issue #38 Phase 5): a tiny emissive sphere at the bat contact
+ * point, visible only while flashIntensity is above zero. Reads the shared
+ * flashRef and hides itself — and clears it — when the window ends, so a new
+ * delivery never inherits a stale flash. Nothing is allocated per frame.
+ */
+interface ContactFlashProps {
+  flashRef: React.MutableRefObject<ContactFlashState | null>;
+}
+
+/** Warm white, slightly above the ball red, so the flash reads as impact light. */
+const FLASH_COLOR = '#fff4dc';
+
+const ContactFlash: React.FC<ContactFlashProps> = ({ flashRef }) => {
+  const meshRef = useRef<Mesh>(null);
+  const materialRef = useRef<MeshBasicMaterial>(null);
+
+  useFrame(() => {
+    const mesh = meshRef.current;
+    const material = materialRef.current;
+    if (!mesh || !material) return;
+
+    const flash = flashRef.current;
+    if (!flash) {
+      mesh.visible = false;
+      return;
+    }
+
+    const intensity = flashIntensity(flash.quality, performance.now() - flash.startMs);
+    if (intensity <= 0) {
+      mesh.visible = false;
+      flashRef.current = null;
+      return;
+    }
+
+    mesh.visible = true;
+    mesh.position.set(flash.x, flash.y, flash.z);
+    mesh.scale.setScalar(0.06 + 0.14 * intensity);
+    material.opacity = intensity;
+  });
+
+  return (
+    <mesh ref={meshRef} visible={false}>
+      <sphereGeometry args={[1, 12, 12]} />
+      <meshBasicMaterial
+        ref={materialRef}
+        color={FLASH_COLOR}
+        transparent
+        depthWrite={false}
+        opacity={0}
+      />
+    </mesh>
+  );
 };
