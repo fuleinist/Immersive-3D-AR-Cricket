@@ -63,7 +63,7 @@ function Landmark({ side }: { side: -1 | 1 }) {
   );
 }
 
-export function Venue({ dusk }: { dusk: boolean }) {
+export function Venue({ dusk, shadowMapSize = 1024 }: { dusk: boolean; shadowMapSize?: number }) {
   const sky = useMemo(() => dusk ? paint('sky') : null, [dusk]);
   useEffect(() => () => sky?.dispose(), [sky]);
   return <>
@@ -77,6 +77,6 @@ export function Venue({ dusk }: { dusk: boolean }) {
     )}
     <ambientLight intensity={dusk ? 0.55 : 0.7} color={dusk ? '#b6d6ff' : 'white'} />
     <directionalLight position={dusk ? [-10, 8, 6] : [10, 15, 10]} intensity={2}
-      color={dusk ? '#ffcb96' : 'white'} castShadow shadow-mapSize={[1024, 1024]} />
+      color={dusk ? '#ffcb96' : 'white'} castShadow shadow-mapSize={[shadowMapSize, shadowMapSize]} />
   </>;
 }
