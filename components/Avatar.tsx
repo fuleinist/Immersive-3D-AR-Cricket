@@ -28,6 +28,8 @@ interface AvatarProps {
   betweenBalls: boolean;
   resetTrigger: number;
   trackingMode: ResolvedTrackingMode;
+  /** Whether to render the skinned GLB body; defaults to the ?avatar=gltf URL flag. */
+  skinned?: boolean;
 }
 
 /** Seated players swing arm-only and slower: lower every swing threshold
@@ -76,7 +78,8 @@ export const Avatar: React.FC<AvatarProps> = ({
   batFrame,
   betweenBalls,
   resetTrigger,
-  trackingMode
+  trackingMode,
+  skinned = SKINNED_AVATAR,
 }) => {
   const jointsRef = useRef<{ [key: string]: THREE.Mesh | null }>({});
   const rootRef = useRef<THREE.Group>(null);
@@ -410,7 +413,7 @@ export const Avatar: React.FC<AvatarProps> = ({
 
   return (
     <group ref={rootRef} position={[lateralBase + positionOffset.x, 1.0 * size + positionOffset.y, creaseZ]} rotation={[0, Math.PI, 0]}>
-      {SKINNED_AVATAR && (
+      {skinned && (
         <OssosAvatar
           ref={ossosRef}
           url={SKINNED_AVATAR_URL}

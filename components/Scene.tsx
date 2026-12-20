@@ -29,6 +29,7 @@ import {
   flashIntensity,
   type ShakeOffset,
 } from '../services/contactFeedback';
+import { AdaptiveQuality, resolveQualitySettings, type QualityTier } from '../services/qualityTier';
 import { createBowlerClock } from '../services/bowlerTimeline';
 import { ReplayRecorder, buildReplaySnapshot, type ReplaySnapshot } from '../services/replayRecorder';
 import { getIdealShotLean } from '../data/coaching';
@@ -43,6 +44,7 @@ import { Vector3, Mesh, MeshBasicMaterial } from 'three';
 
 const sceneFlags = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
 const showCoach = sceneFlags.get('coach') === 'on';
+const initialSearch = typeof window === 'undefined' ? '' : window.location.search;
 const CoachingReplay = React.lazy(() => import('./CoachingReplay'));
 const SpectatorCrowd = React.lazy(() => import('./SpectatorCrowd'));
 
@@ -87,6 +89,26 @@ interface SceneProps {
   trackingMode: ResolvedTrackingMode;
   /** The Hawk-Eye replay to show right now, or null. App owns when it appears. */
   replay?: ReplaySnapshot | null;
+}
+
+/** Samples real frame times and reports a tier change, at most once per change. */
+function QualitySampler({ adaptive, onTier }: { adaptive: AdaptiveQuality; onTier: (tier: QualityTier) => void }) {
+  const lastMs = useRef<number | null>(null);
+  const reported = useRef<QualityTier>(adaptive.tier);
+  useFrame(() => {
+    const now = performance.now();
+    const previous = lastMs.current;
+    lastMs.current = now;
+    if (previous === null) return;
+    const deltaMs = now - previous;
+    if (!(deltaMs > 0) || deltaMs > 1000) return;
+    const tier = adaptive.push(deltaMs);
+    if (tier !== reported.current) {
+      reported.current = tier;
+      onTier(tier);
+    }
+  });
+  return null;
 }
 
 export const Scene: React.FC<SceneProps> = ({
@@ -157,6 +179,12 @@ export const Scene: React.FC<SceneProps> = ({
     flashRef.current = null;
   }, [resetTrigger, shake]);
 
+  // Adaptive quality tiers (issue #38 Phase 5): sampled frame times pick a tier;
+  // explicit URL flags still override the automatic settings.
+  const adaptive = useMemo(() => new AdaptiveQuality(), []);
+  const [qualityTier, setQualityTier] = useState<QualityTier>(() => resolveQualitySettings(initialSearch, adaptive.tier).tier);
+  const qualitySettings = resolveQualitySettings(initialSearch, qualityTier);
+
   const handleHit = (vel: Vector3, pos: Vector3, quality: number) => {
     const speed = vel.length() * 3.6; // km/h
 
@@ -222,9 +250,10 @@ export const Scene: React.FC<SceneProps> = ({
     // is unused by this scene; high-performance nudges discrete GPUs on.
     <Canvas
       shadows
-      dpr={[1, 1.5]}
+      dpr={[1, qualitySettings.dprCap]}
       gl={{ alpha: true, antialias: true, stencil: false, powerPreference: 'high-performance' }}
     >
+      <QualitySampler adaptive={adaptive} onTier={setQualityTier} />
       <PerspectiveCamera makeDefault position={[0, 1.8, 6]} fov={45} />
       <FollowCamRig
         triggerRef={followCamRef}
@@ -235,7 +264,7 @@ export const Scene: React.FC<SceneProps> = ({
         cameraOwned={Boolean(replay && !replay.fieldView && gameState === GameState.BATTING)}
       />
       
-      <Venue dusk={sceneFlags.get('light') === 'dusk'} />
+      <Venue dusk={sceneFlags.get('light') === 'dusk'} shadowMapSize={qualitySettings.shadowMapSize} />
       <Environment preset="park" />
 
       {inspection}
@@ -253,6 +282,7 @@ export const Scene: React.FC<SceneProps> = ({
              betweenBalls={betweenBalls}
              resetTrigger={resetTrigger}
              trackingMode={trackingMode}
+             skinned={qualitySettings.avatarGltf}
            />
         )}
         
@@ -277,7 +307,7 @@ export const Scene: React.FC<SceneProps> = ({
       {/* Visual-only cricket ground. Outside Physics: the invisible cannon
           plane inside Pitch keeps the ground physics body unchanged. */}
       <CricketGround />
-      {sceneFlags.get('crowd') === 'on' && (
+      {qualitySettings.crowd && (
         <React.Suspense fallback={null}><SpectatorCrowd boundary={followCamRef} /></React.Suspense>
       )}
 
