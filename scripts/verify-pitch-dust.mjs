@@ -328,6 +328,11 @@ await check('9 BounceDust.tsx draws the puff and decal from the pure models', as
   assert(text.includes('dustParticle('), 'the puff is not driven by dustParticle');
   assert(text.includes('skidDecalLength('), 'the skid length is not driven by skidDecalLength');
   assert(text.includes('skidDecalOpacity('), 'the skid opacity is not driven by skidDecalOpacity');
+  assert(text.includes('particle.opacity'), 'the particle opacity is never read');
+  assert(
+    text.includes('dustMat.opacity = DUST_OPACITY * dustOpacity;'),
+    'the dust material opacity is never driven by the particle opacity',
+  );
 });
 
 await check('10 the verify:dust script is registered', async () => {

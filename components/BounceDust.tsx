@@ -14,6 +14,9 @@ import {
   type BounceImpact,
 } from '../services/pitchDust';
 
+/** Opacity of the dust material at full strength; scaled by the particle opacity. */
+const DUST_OPACITY = 0.85;
+
 interface BounceDustProps {
   /** Bounce event written by Scene on the first pitch contact; null when idle. */
   bounceRef: React.MutableRefObject<BounceImpact | null>;
@@ -29,6 +32,7 @@ export const BounceDust: React.FC<BounceDustProps> = ({ bounceRef }) => {
   const dustRef = useRef<InstancedMesh>(null);
   const skidRef = useRef<Mesh>(null);
   const skidMatRef = useRef<MeshBasicMaterial>(null);
+  const dustMatRef = useRef<MeshBasicMaterial>(null);
   const matrix = useMemo(() => new Matrix4(), []);
   const particle = useMemo(() => createDustParticle(), []);
   const reduceMotion = useMemo(
@@ -42,7 +46,8 @@ export const BounceDust: React.FC<BounceDustProps> = ({ bounceRef }) => {
     const dust = dustRef.current;
     const skid = skidRef.current;
     const skidMat = skidMatRef.current;
-    if (!dust || !skid || !skidMat) return;
+    const dustMat = dustMatRef.current;
+    if (!dust || !skid || !skidMat || !dustMat) return;
 
     const impact = bounceRef.current;
     if (!impact) {
@@ -76,8 +81,10 @@ export const BounceDust: React.FC<BounceDustProps> = ({ bounceRef }) => {
     const dustLive = !reduceMotion && elapsed < BOUNCE_DUST_MS;
     dust.visible = dustLive;
     if (!dustLive) return;
+    let dustOpacity = 0;
     for (let i = 0; i < BOUNCE_DUST_PARTICLES; i++) {
       if (dustParticle(i, strength, elapsed, particle)) {
+        dustOpacity = Math.max(dustOpacity, particle.opacity);
         matrix.makeScale(particle.size, particle.size, particle.size);
         matrix.setPosition(impact.x + particle.x, particle.y, impact.z + particle.z);
       } else {
@@ -86,6 +93,7 @@ export const BounceDust: React.FC<BounceDustProps> = ({ bounceRef }) => {
       }
       dust.setMatrixAt(i, matrix);
     }
+    dustMat.opacity = DUST_OPACITY * dustOpacity;
     dust.instanceMatrix.needsUpdate = true;
   });
 
@@ -93,7 +101,7 @@ export const BounceDust: React.FC<BounceDustProps> = ({ bounceRef }) => {
     <group>
       <instancedMesh ref={dustRef} args={[undefined, undefined, BOUNCE_DUST_PARTICLES]} visible={false} frustumCulled={false}>
         <octahedronGeometry args={[1, 0]} />
-        <meshBasicMaterial color="#e7d5ad" transparent opacity={0.85} depthWrite={false} />
+        <meshBasicMaterial ref={dustMatRef} color="#e7d5ad" transparent opacity={DUST_OPACITY} depthWrite={false} />
       </instancedMesh>
       <mesh ref={skidRef} visible={false} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[1, 1]} />
