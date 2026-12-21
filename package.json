@@ -28,6 +28,7 @@
     "verify:juice": "node scripts/verify-impact-juice.mjs",
     "verify:contact": "node scripts/verify-contact-feedback.mjs",
     "verify:quality": "node scripts/verify-quality-tier.mjs",
+    "verify:dust": "node scripts/verify-pitch-dust.mjs",
     "verify:follow-through": "node scripts/verify-bat-follow-through.mjs",
     "verify:bowler": "node scripts/verify-bowler-timeline.mjs",
     "verify:calibration": "node scripts/verify-crease-calibration.mjs",

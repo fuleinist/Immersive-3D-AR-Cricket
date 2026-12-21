@@ -6,6 +6,7 @@ import { Venue } from './Venue';
 import { Avatar } from './Avatar';
 import { Ball } from './Ball';
 import { BallTrail } from './BallTrail';
+import { BounceDust } from './BounceDust';
 import { CricketGround } from './CricketGround';
 import { CreaseGuardZone } from './CreaseGuardZone';
 import { Fielders } from './Fielders';
@@ -29,6 +30,7 @@ import {
   flashIntensity,
   type ShakeOffset,
 } from '../services/contactFeedback';
+import type { BounceImpact } from '../services/pitchDust';
 import { AdaptiveQuality, resolveQualitySettings, type QualityTier } from '../services/qualityTier';
 import { createBowlerClock } from '../services/bowlerTimeline';
 import { ReplayRecorder, buildReplaySnapshot, type ReplaySnapshot } from '../services/replayRecorder';
@@ -172,11 +174,13 @@ export const Scene: React.FC<SceneProps> = ({
   const shake = useMemo(() => new ContactShakeGate(), []);
   const shakeOffset = useMemo<ShakeOffset>(() => ({ x: 0, y: 0, z: 0 }), []);
   const flashRef = useRef<ContactFlashState | null>(null);
+  const bounceRef = useRef<BounceImpact | null>(null);
 
   // New delivery: clear any active shake and hide the flash.
   useEffect(() => {
     shake.reset();
     flashRef.current = null;
+    bounceRef.current = null;
   }, [resetTrigger, shake]);
 
   // Adaptive quality tiers (issue #38 Phase 5): sampled frame times pick a tier;
@@ -219,6 +223,10 @@ export const Scene: React.FC<SceneProps> = ({
     const nowMs = performance.now();
     shake.begin(quality, nowMs);
     flashRef.current = { x: pos.x, y: pos.y, z: pos.z, startMs: nowMs, quality };
+  };
+
+  const handleBounce = (x: number, z: number, speed: number) => {
+    bounceRef.current = { x, z, speed, startMs: performance.now() };
   };
 
   const handleMiss = () => {
@@ -292,6 +300,7 @@ export const Scene: React.FC<SceneProps> = ({
             onHit={handleHit}
             onMiss={handleMiss}
             onBowled={handleBowled}
+            onBounce={handleBounce}
             resetTrigger={resetTrigger}
             batFrame={batFrame}
             trail={trail}
@@ -336,6 +345,7 @@ export const Scene: React.FC<SceneProps> = ({
       {/* Contact flash. Outside Physics: a display-only emissive sphere at the
           bat contact point, driven by flashIntensity. */}
       <ContactFlash flashRef={flashRef} />
+      <BounceDust bounceRef={bounceRef} />
       {clayCue && gameState === GameState.BATTING && <ClayMark recorder={recorder} />}
       {heightCue && gameState === GameState.BATTING && !betweenBalls && <FlightOval recorder={recorder} />}
 
