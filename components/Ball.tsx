@@ -39,6 +39,9 @@ interface BallProps {
   onMiss: () => void;
   /** Stump-zone contact: BOWLED. */
   onBowled: (point: Vector3, speed: number) => void;
+  /** First pitch contact: the ball's x/z contact point and its downward
+   *  impact speed (m/s), which scales the bounce dust puff. */
+  onBounce: (x: number, z: number, speed: number) => void;
   resetTrigger: number;
   /** Bat state published by Avatar; the swept collider is run against it here. */
   batFrame: React.MutableRefObject<BatFrameState>;
@@ -58,6 +61,7 @@ export const Ball: React.FC<BallProps> = ({
   onHit,
   onMiss,
   onBowled,
+  onBounce,
   resetTrigger,
   batFrame,
   trail,
@@ -76,9 +80,11 @@ export const Ball: React.FC<BallProps> = ({
   const onHitRef = useRef(onHit);
   const onMissRef = useRef(onMiss);
   const onBowledRef = useRef(onBowled);
+  const onBounceRef = useRef(onBounce);
   useEffect(() => { onHitRef.current = onHit; }, [onHit]);
   useEffect(() => { onMissRef.current = onMiss; }, [onMiss]);
   useEffect(() => { onBowledRef.current = onBowled; }, [onBowled]);
+  useEffect(() => { onBounceRef.current = onBounce; }, [onBounce]);
 
   const [ref, api] = useSphere(() => ({
     mass: 0.16,
@@ -250,6 +256,7 @@ export const Ball: React.FC<BallProps> = ({
       pitchedRef.current = true;
       computeBounceSpinImpulse(prevVel, delivery.spin, bounce);
       api.velocity.set(bounce.x, bounce.y, bounce.z);
+      onBounceRef.current(pos.x, pos.z, Math.abs(prevVel.y));
     }
 
     // Bat contact, swept across the whole blade. Avatar publishes the sample
