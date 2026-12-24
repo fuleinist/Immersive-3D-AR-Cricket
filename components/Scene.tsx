@@ -32,6 +32,7 @@ import {
 } from '../services/contactFeedback';
 import type { BounceImpact } from '../services/pitchDust';
 import { AdaptiveQuality, resolveQualitySettings, type QualityTier } from '../services/qualityTier';
+import { parseLightingPreset } from '../services/lightingPresets';
 import { createBowlerClock } from '../services/bowlerTimeline';
 import { ReplayRecorder, buildReplaySnapshot, type ReplaySnapshot } from '../services/replayRecorder';
 import { getIdealShotLean } from '../data/coaching';
@@ -47,6 +48,7 @@ import { Vector3, Mesh, MeshBasicMaterial } from 'three';
 const sceneFlags = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
 const showCoach = sceneFlags.get('coach') === 'on';
 const initialSearch = typeof window === 'undefined' ? '' : window.location.search;
+const lightingPreset = parseLightingPreset(sceneFlags.toString());
 const CoachingReplay = React.lazy(() => import('./CoachingReplay'));
 const SpectatorCrowd = React.lazy(() => import('./SpectatorCrowd'));
 
@@ -272,7 +274,7 @@ export const Scene: React.FC<SceneProps> = ({
         cameraOwned={Boolean(replay && !replay.fieldView && gameState === GameState.BATTING)}
       />
       
-      <Venue dusk={sceneFlags.get('light') === 'dusk'} shadowMapSize={qualitySettings.shadowMapSize} />
+      <Venue lighting={lightingPreset} shadowMapSize={qualitySettings.shadowMapSize} />
       <Environment preset="park" />
 
       {inspection}

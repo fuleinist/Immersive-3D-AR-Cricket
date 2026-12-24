@@ -1,20 +1,21 @@
 import React, { useEffect, useMemo } from 'react';
 import { BackSide, CanvasTexture, SRGBColorSpace } from 'three';
 import { BOUNDARY_RADIUS } from '../services/groundLayout';
+import { lightingFor, type LightingPresetId, type SkyGradient } from '../services/lightingPresets';
 
 // One cutout per landmark. All detail is painted once, including the clock.
-function paint(kind: 'pavilion' | 'stand' | 'sky') {
+function paint(kind: 'pavilion' | 'stand' | 'sky', sky?: SkyGradient) {
   const canvas = document.createElement('canvas');
   canvas.width = kind === 'sky' ? 2 : 768;
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   if (kind === 'sky') {
-    const sky = ctx.createLinearGradient(0, 0, 0, 256);
-    sky.addColorStop(0, 'rgba(107,144,174,0)');
-    sky.addColorStop(0.5, 'rgba(160,170,192,0.5)');
-    sky.addColorStop(1, '#ffc899');
-    ctx.fillStyle = sky;
+    const gradient = ctx.createLinearGradient(0, 0, 0, 256);
+    gradient.addColorStop(0, sky?.top ?? '#4f86c6');
+    gradient.addColorStop(0.5, sky?.mid ?? '#a7c4dc');
+    gradient.addColorStop(1, sky?.bottom ?? '#e8f1f8');
+    ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 2, 256);
   } else {
     const clock = kind === 'pavilion';
@@ -63,8 +64,9 @@ function Landmark({ side }: { side: -1 | 1 }) {
   );
 }
 
-export function Venue({ dusk, shadowMapSize = 1024 }: { dusk: boolean; shadowMapSize?: number }) {
-  const sky = useMemo(() => dusk ? paint('sky') : null, [dusk]);
+export function Venue({ lighting = 'daylight', shadowMapSize = 1024 }: { lighting?: LightingPresetId; shadowMapSize?: number }) {
+  const rig = lightingFor(lighting);
+  const sky = useMemo(() => (rig.sky.visible ? paint('sky', rig.sky) : null), [rig]);
   useEffect(() => () => sky?.dispose(), [sky]);
   return <>
     <Landmark side={-1} />
@@ -75,8 +77,24 @@ export function Venue({ dusk, shadowMapSize = 1024 }: { dusk: boolean; shadowMap
         <meshBasicMaterial map={sky} transparent depthWrite={false} side={BackSide} toneMapped={false} />
       </mesh>
     )}
-    <ambientLight intensity={dusk ? 0.55 : 0.7} color={dusk ? '#b6d6ff' : 'white'} />
-    <directionalLight position={dusk ? [-10, 8, 6] : [10, 15, 10]} intensity={2}
-      color={dusk ? '#ffcb96' : 'white'} castShadow shadow-mapSize={[shadowMapSize, shadowMapSize]} />
+    <hemisphereLight args={[rig.hemisphere.sky, rig.hemisphere.ground, rig.hemisphere.intensity]} />
+    <directionalLight
+      position={rig.key.position}
+      intensity={rig.key.intensity}
+      color={rig.key.color}
+      castShadow
+      shadow-mapSize={[shadowMapSize, shadowMapSize]}
+      shadow-camera-left={rig.shadow.left}
+      shadow-camera-right={rig.shadow.right}
+      shadow-camera-top={rig.shadow.top}
+      shadow-camera-bottom={rig.shadow.bottom}
+      shadow-camera-near={rig.shadow.near}
+      shadow-camera-far={rig.shadow.far}
+    />
+    <directionalLight
+      position={rig.fill.position}
+      intensity={rig.fill.intensity}
+      color={rig.fill.color}
+    />
   </>;
 }
