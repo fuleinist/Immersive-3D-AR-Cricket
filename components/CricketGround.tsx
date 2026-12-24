@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo } from 'react';
-import { CanvasTexture, SRGBColorSpace } from 'three';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import { CanvasTexture, DoubleSide, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace } from 'three';
 import { CREASE_Z } from '../services/shotPhysics';
 import {
   BOUNDARY_RADIUS,
@@ -8,6 +9,19 @@ import {
   THIRTY_YARD_RADIUS,
   creaseLines,
 } from '../services/groundLayout';
+import {
+  LED_BOARD_COUNT,
+  LED_BOARD_HEIGHT_M,
+  LED_EMISSIVE_BASE,
+  LED_RING_BOTTOM_Y_M,
+  LED_RING_RADIUS_M,
+  ledBoardColor,
+  ledPulse,
+  ledScrollOffset,
+  ropeBraidColor,
+  ROPE_BRAID_COLORS,
+  ROPE_BRAID_TWISTS,
+} from '../services/boundaryPresentation';
 
 const CREASE_LINES = creaseLines();
 const TURF_SEGMENTS = 72;
@@ -51,6 +65,62 @@ function surfaceMap(turf: boolean) {
 }
 
 /**
+ * Braided boundary rope texture: diagonal bands alternating the two rope
+ * colours so the pattern repeats with ROPE_BRAID_TWISTS twists per tile.
+ */
+function paintRopeBraid(): CanvasTexture | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = ROPE_BRAID_COLORS[0];
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // Diagonal braid bands along x; the slant is a whole number of colour
+  // periods so the tile stays seamless under RepeatWrapping.
+  const bandWidth = canvas.width / ROPE_BRAID_TWISTS;
+  const slant = bandWidth * 2;
+  for (let i = -2; i <= ROPE_BRAID_TWISTS + 1; i++) {
+    ctx.fillStyle = ropeBraidColor(i / ROPE_BRAID_TWISTS);
+    const x = i * bandWidth;
+    ctx.beginPath();
+    ctx.moveTo(x + slant, 0);
+    ctx.lineTo(x + bandWidth + slant, 0);
+    ctx.lineTo(x + bandWidth, canvas.height);
+    ctx.lineTo(x, canvas.height);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const map = new CanvasTexture(canvas);
+  map.wrapS = RepeatWrapping;
+  map.repeat.set(8, 1);
+  map.colorSpace = SRGBColorSpace;
+  return map;
+}
+
+/** LED advertising strip texture: one palette-coloured block per board plus a
+ *  lighter inner bar suggesting scrolling lettering. */
+function paintLedStrip(): CanvasTexture | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = LED_BOARD_COUNT * 16;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const boardWidth = canvas.width / LED_BOARD_COUNT;
+  for (let i = 0; i < LED_BOARD_COUNT; i++) {
+    const x = i * boardWidth;
+    ctx.fillStyle = ledBoardColor(i);
+    ctx.fillRect(x, 0, boardWidth, canvas.height);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.fillRect(x + boardWidth * 0.2, canvas.height * 0.35, boardWidth * 0.6, canvas.height * 0.3);
+  }
+  const map = new CanvasTexture(canvas);
+  map.wrapS = RepeatWrapping;
+  map.colorSpace = SRGBColorSpace;
+  return map;
+}
+
+/**
  * Visual-only cricket ground: 65 m turf oval, 20.12 m x 3.05 m pitch strip,
  * white crease lines, 30-yard fielding circle, and 65 m boundary rope.
  *
@@ -60,7 +130,13 @@ function surfaceMap(turf: boolean) {
 export const CricketGround: React.FC = () => {
   const [turf, clay] = useMemo(() => new URLSearchParams(location.search).get('surface') === 'off'
     ? [null, null] : [surfaceMap(true), surfaceMap(false)], []);
-  useEffect(() => () => { turf?.dispose(); clay?.dispose(); }, [turf, clay]);
+  const [ropeMap, ledMap] = useMemo(() => [paintRopeBraid(), paintLedStrip()], []);
+  useEffect(() => () => { turf?.dispose(); clay?.dispose(); ropeMap?.dispose(); ledMap?.dispose(); }, [turf, clay, ropeMap, ledMap]);
+  const ledMaterial = useRef<MeshStandardMaterial>(null);
+  useFrame((state) => {
+    if (ledMap) ledMap.offset.x = ledScrollOffset(state.clock.elapsedTime);
+    if (ledMaterial.current) ledMaterial.current.emissiveIntensity = LED_EMISSIVE_BASE * ledPulse(state.clock.elapsedTime);
+  });
   return (
     <group name="cricket-ground">
       {/* 65 m oval/round turf */}
@@ -109,7 +185,13 @@ export const CricketGround: React.FC = () => {
             ROPE_TUBULAR_SEGMENTS,
           ]}
         />
-        <meshStandardMaterial color="#f5f5f5" roughness={0.6} metalness={0} />
+        <meshStandardMaterial map={ropeMap} color="#f5f5f5" roughness={0.7} metalness={0} />
+      </mesh>
+
+      {/* LED advertising perimeter ring */}
+      <mesh name="led-boundary" position={[0, LED_RING_BOTTOM_Y_M + LED_BOARD_HEIGHT_M / 2, 0]}>
+        <cylinderGeometry args={[LED_RING_RADIUS_M, LED_RING_RADIUS_M, LED_BOARD_HEIGHT_M, 96, 1, true]} />
+        <meshStandardMaterial ref={ledMaterial} map={ledMap} emissive="#ffffff" emissiveMap={ledMap} emissiveIntensity={LED_EMISSIVE_BASE} side={DoubleSide} roughness={0.4} metalness={0} />
       </mesh>
     </group>
   );
