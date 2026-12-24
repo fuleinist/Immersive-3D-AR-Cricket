@@ -30,6 +30,7 @@
     "verify:quality": "node scripts/verify-quality-tier.mjs",
     "verify:dust": "node scripts/verify-pitch-dust.mjs",
     "verify:lighting": "node scripts/verify-lighting.mjs",
+    "verify:boundary": "node scripts/verify-boundary.mjs",
     "verify:follow-through": "node scripts/verify-bat-follow-through.mjs",
     "verify:bowler": "node scripts/verify-bowler-timeline.mjs",
     "verify:calibration": "node scripts/verify-crease-calibration.mjs",
