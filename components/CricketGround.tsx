@@ -22,6 +22,15 @@ import {
   ROPE_BRAID_COLORS,
   ROPE_BRAID_TWISTS,
 } from '../services/boundaryPresentation';
+import {
+  CHALK_BASE_COLOR,
+  CHALK_SPECKLE_COLOR,
+  CHALK_TEXTURE_HEIGHT,
+  CHALK_TEXTURE_WIDTH,
+  chalkSpeckles,
+  pitchWearPatches,
+  wearAlpha,
+} from '../services/pitchWear';
 
 const CREASE_LINES = creaseLines();
 const TURF_SEGMENTS = 72;
@@ -57,6 +66,18 @@ function surfaceMap(turf: boolean) {
     ctx.fillStyle = '#80553436';
     for (let i = 0; i < 160; i++) {
       ctx.fillRect(Math.sin(i * 43) * i / 180, Math.cos(i * 19) * i / 240, 0.08, 0.025);
+    }
+    // Footmark wear patches at both creases plus the bowler run-up marks.
+    for (const patch of pitchWearPatches()) {
+      ctx.save();
+      ctx.translate(patch.x, patch.z - CREASE_Z);
+      ctx.scale(patch.radiusX, patch.radiusZ);
+      const patchWear = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      patchWear.addColorStop(0, `rgba(107, 74, 48, ${wearAlpha(patch.strength, 0) * 0.55})`);
+      patchWear.addColorStop(1, 'rgba(107, 74, 48, 0)');
+      ctx.fillStyle = patchWear;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
     }
   }
   const map = new CanvasTexture(canvas);
@@ -120,6 +141,31 @@ function paintLedStrip(): CanvasTexture | null {
   return map;
 }
 
+/** Chalk crease texture: an off-white base with deterministic speck grains so
+ *  the crease lines read as worn chalk instead of flat white. */
+function paintChalk(): CanvasTexture | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = CHALK_TEXTURE_WIDTH;
+  canvas.height = CHALK_TEXTURE_HEIGHT;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = CHALK_BASE_COLOR;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (const speck of chalkSpeckles(48)) {
+    ctx.globalAlpha = speck.alpha;
+    ctx.fillStyle = CHALK_SPECKLE_COLOR;
+    ctx.beginPath();
+    ctx.arc(speck.u * CHALK_TEXTURE_WIDTH, speck.v * CHALK_TEXTURE_HEIGHT, speck.radius * CHALK_TEXTURE_HEIGHT, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  const map = new CanvasTexture(canvas);
+  map.wrapS = RepeatWrapping;
+  map.wrapT = RepeatWrapping;
+  map.colorSpace = SRGBColorSpace;
+  return map;
+}
+
 /**
  * Visual-only cricket ground: 65 m turf oval, 20.12 m x 3.05 m pitch strip,
  * white crease lines, 30-yard fielding circle, and 65 m boundary rope.
@@ -131,7 +177,8 @@ export const CricketGround: React.FC = () => {
   const [turf, clay] = useMemo(() => new URLSearchParams(location.search).get('surface') === 'off'
     ? [null, null] : [surfaceMap(true), surfaceMap(false)], []);
   const [ropeMap, ledMap] = useMemo(() => [paintRopeBraid(), paintLedStrip()], []);
-  useEffect(() => () => { turf?.dispose(); clay?.dispose(); ropeMap?.dispose(); ledMap?.dispose(); }, [turf, clay, ropeMap, ledMap]);
+  const chalkMap = useMemo(() => paintChalk(), []);
+  useEffect(() => () => { turf?.dispose(); clay?.dispose(); ropeMap?.dispose(); ledMap?.dispose(); chalkMap?.dispose(); }, [turf, clay, ropeMap, ledMap, chalkMap]);
   const ledMaterial = useRef<MeshStandardMaterial>(null);
   useFrame((state) => {
     if (ledMap) ledMap.offset.x = ledScrollOffset(state.clock.elapsedTime);
@@ -159,7 +206,7 @@ export const CricketGround: React.FC = () => {
           position={[line.x, 0.01, line.z]}
         >
           <planeGeometry args={[line.width, line.depth]} />
-          <meshStandardMaterial color="#f5f5f5" roughness={0.6} metalness={0} />
+          <meshStandardMaterial map={chalkMap} color={chalkMap ? 'white' : '#f5f5f5'} roughness={0.6} metalness={0} />
         </mesh>
       ))}
 
