@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useSphere } from '@react-three/cannon';
 import { useFrame } from '@react-three/fiber';
-import { Vector3 } from 'three';
+import { CanvasTexture, SRGBColorSpace, Vector3 } from 'three';
 import { GameState, DeliveryScript } from '../types';
 import {
   BatFrameState,
@@ -28,6 +28,23 @@ import {
   startBowlerClock,
   stopBowlerClock,
 } from '../services/bowlerTimeline';
+import {
+  BALL_LEATHER_COLOR,
+  BALL_LEATHER_HEIGHT,
+  BALL_LEATHER_SCUFF_COLOR,
+  BALL_LEATHER_WIDTH,
+  BALL_SEAM_BAND_PX,
+  BALL_SEAM_COLOR,
+  BALL_STITCH_COLOR,
+  BALL_STITCH_COUNT,
+  BALL_STITCH_LENGTH_PX,
+  BALL_STITCH_TILT_RAD,
+  BALL_STITCH_WIDTH_PX,
+  leatherRoughness,
+  scuffAmount,
+  seamStitchTilt,
+  seamStitchU,
+} from '../services/ballLeather';
 
 interface BallProps {
   gameState: GameState;
@@ -53,6 +70,47 @@ interface BallProps {
   /** The delivery clock. This component starts it and launches the ball when it
    *  reaches the release; components/Bowler.tsx reads the same clock. */
   clock: BowlerClock;
+}
+
+/** Two canvas maps for the ball: a stitched leather albedo atlas and a roughness
+ *  map whose lower half is scuffed and whose upper half is polished. */
+function paintBallLeather() {
+  const canvas = document.createElement('canvas');
+  canvas.width = BALL_LEATHER_WIDTH;
+  canvas.height = BALL_LEATHER_HEIGHT;
+  const ctx = canvas.getContext('2d');
+  const rough = document.createElement('canvas');
+  rough.width = BALL_LEATHER_WIDTH;
+  rough.height = BALL_LEATHER_HEIGHT;
+  const rctx = rough.getContext('2d');
+  if (!ctx || !rctx) return null;
+
+  for (let y = 0; y < BALL_LEATHER_HEIGHT; y++) {
+    const v = (y + 0.5) / BALL_LEATHER_HEIGHT;
+    ctx.fillStyle = scuffAmount(v) >= 0.5 ? BALL_LEATHER_SCUFF_COLOR : BALL_LEATHER_COLOR;
+    ctx.fillRect(0, y, BALL_LEATHER_WIDTH, 1);
+    const g = Math.round(leatherRoughness(v) * 255);
+    rctx.fillStyle = `rgb(${g}, ${g}, ${g})`;
+    rctx.fillRect(0, y, BALL_LEATHER_WIDTH, 1);
+  }
+
+  const seamRow = BALL_LEATHER_HEIGHT / 2 - BALL_SEAM_BAND_PX / 2;
+  ctx.fillStyle = BALL_SEAM_COLOR;
+  ctx.fillRect(0, seamRow, BALL_LEATHER_WIDTH, BALL_SEAM_BAND_PX);
+
+  const stitches = seamStitchU(BALL_STITCH_COUNT);
+  for (let i = 0; i < stitches.length; i++) {
+    ctx.save();
+    ctx.translate(stitches[i] * BALL_LEATHER_WIDTH, BALL_LEATHER_HEIGHT / 2);
+    ctx.rotate(seamStitchTilt(i));
+    ctx.fillStyle = BALL_STITCH_COLOR;
+    ctx.fillRect(-BALL_STITCH_LENGTH_PX / 2, -BALL_STITCH_WIDTH_PX / 2, BALL_STITCH_LENGTH_PX, BALL_STITCH_WIDTH_PX);
+    ctx.restore();
+  }
+
+  const map = new CanvasTexture(canvas);
+  map.colorSpace = SRGBColorSpace;
+  return { map, roughnessMap: new CanvasTexture(rough) };
 }
 
 export const Ball: React.FC<BallProps> = ({
@@ -116,6 +174,12 @@ export const Ball: React.FC<BallProps> = ({
     pose: createBowlerPose(),
     release: createVec3(),
   }), []);
+
+  const leather = useMemo(() => paintBallLeather(), []);
+  useEffect(() => () => {
+    leather?.map.dispose();
+    leather?.roughnessMap.dispose();
+  }, [leather]);
 
   const hasHitRef = useRef(false);
   const pitchedRef = useRef(false);
@@ -316,7 +380,13 @@ export const Ball: React.FC<BallProps> = ({
   return (
     <mesh ref={ref as React.RefObject<import('three').Mesh>} castShadow={!heightCue}>
       <sphereGeometry args={[visualRadius, 32, 32]} />
-      <meshStandardMaterial color="#b91c1c" roughness={0.3} metalness={0.2} />
+      <meshStandardMaterial
+        color={leather ? 'white' : BALL_LEATHER_COLOR}
+        map={leather?.map}
+        roughnessMap={leather?.roughnessMap}
+        roughness={leather ? 1 : 0.3}
+        metalness={0.2}
+      />
       {/* Swing tell: an angled white seam band that spins with the ball. */}
       {releaseTell(delivery) === 'SWING' && (
         <mesh rotation={[0.9, 0, 0.4]}>
