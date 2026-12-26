@@ -43,6 +43,7 @@
     "verify:coaching-replay": "node scripts/verify-coaching-replay.mjs",
     "verify:crowd": "node scripts/verify-crowd.mjs",
     "verify:ready-player-me": "node scripts/verify-ready-player-me.mjs",
+    "verify:stadium": "node scripts/verify-stadium-shell.mjs",
     "build:avatar-glb": "node scripts/build-avatar-glb.mjs"
   },
   "dependencies": {
