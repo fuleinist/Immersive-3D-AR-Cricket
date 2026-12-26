@@ -15,6 +15,7 @@ import { ClayMark, FlightOval, clayCue, heightCue } from './DeliveryCues';
 import { Bowler } from './Bowler';
 import { PitchTargetRing } from './PitchTargetRing';
 import { Sightscreen } from './Sightscreen';
+import { StadiumShell } from './StadiumShell';
 import { Stumps } from './Stumps';
 import { PoseLandmarkFrame, GameState, GameMode, ShotResult, Stance, DeliveryScript, ResolvedTrackingMode } from '../types';
 import {
@@ -275,6 +276,7 @@ export const Scene: React.FC<SceneProps> = ({
       />
       
       <Venue lighting={lightingPreset} shadowMapSize={qualitySettings.shadowMapSize} />
+      <StadiumShell lighting={lightingPreset} />
       <Environment preset="park" />
 
       {inspection}
