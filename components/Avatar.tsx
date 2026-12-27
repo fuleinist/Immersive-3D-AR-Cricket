@@ -9,6 +9,7 @@ import { BatFrameState, CREASE_Z, BAT_BLADE_FRACTION, MIN_VISIBILITY } from '../
 import { lateralBaseFor } from '../services/creaseCalibration';
 import { isSkinnedAvatarEnabled, type AvatarJoints } from '../services/ossosCharacter';
 import { OssosAvatar, type OssosAvatarHandle } from './OssosAvatar';
+import { BatMesh } from './BatMesh';
 
 /** Opt-in skinned GLB body (issue #11, phase 2): `?avatar=gltf`. Read once. */
 const SKINNED_AVATAR = typeof window !== 'undefined' && isSkinnedAvatarEnabled(window.location.search);
@@ -447,14 +448,7 @@ export const Avatar: React.FC<AvatarProps> = ({
 
       <group ref={visualBatRef}>
         <group ref={batSpringRef}>
-          <mesh position={[0, 0.4 * size, 0]} castShadow>
-            <boxGeometry args={[0.13 * size, 0.8 * size, 0.08 * size]} />
-            <meshStandardMaterial color="#eab308" roughness={0.3} />
-          </mesh>
-          <mesh position={[0, -0.15 * size, 0]} castShadow>
-            <cylinderGeometry args={[0.025 * size, 0.025 * size, 0.35 * size, 12]} />
-            <meshStandardMaterial color="#111111" metalness={0.8} />
-          </mesh>
+          <BatMesh size={size} />
         </group>
         {/* Invisible hitbox visualizer for EASY mode debugging */}
         {gameMode === GameMode.EASY && (
