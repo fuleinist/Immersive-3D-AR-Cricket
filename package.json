@@ -25,6 +25,7 @@
     "verify:outcome": "node scripts/verify-shot-outcome.mjs",
     "verify:wagon": "node scripts/verify-wagon-wheel.mjs",
     "verify:stumps": "node scripts/verify-stumps.mjs",
+    "verify:stumps-finish": "node scripts/verify-stumps-finish.mjs",
     "verify:juice": "node scripts/verify-impact-juice.mjs",
     "verify:contact": "node scripts/verify-contact-feedback.mjs",
     "verify:quality": "node scripts/verify-quality-tier.mjs",
