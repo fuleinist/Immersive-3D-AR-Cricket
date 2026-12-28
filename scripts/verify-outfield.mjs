@@ -217,6 +217,7 @@ await check('8 CricketGround.tsx roughness wiring', async () => {
     'paintTurfRoughness()',
     'roughnessMap={turfRough}',
     'roughness={1}',
+    "color={turf ? 'white' : TURF_BASE_COLOR}",
     'turfRough?.dispose()',
     'mownBandAt(',
     'turfRoughnessAt(',

@@ -220,7 +220,7 @@ export const CricketGround: React.FC = () => {
       {/* 65 m oval/round turf */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
         <circleGeometry args={[BOUNDARY_RADIUS, TURF_SEGMENTS]} />
-        <meshStandardMaterial map={turf} roughnessMap={turfRough} roughness={1} metalness={0} />
+        <meshStandardMaterial map={turf} color={turf ? 'white' : TURF_BASE_COLOR} roughnessMap={turfRough} roughness={1} metalness={0} />
       </mesh>
 
       {/* 20.12 m x 3.05 m pitch strip along z, sitting just above turf */}
