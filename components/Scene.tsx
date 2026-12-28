@@ -34,6 +34,8 @@ import {
 import type { BounceImpact } from '../services/pitchDust';
 import { AdaptiveQuality, resolveQualitySettings, type QualityTier } from '../services/qualityTier';
 import { parseLightingPreset } from '../services/lightingPresets';
+import { resolvePostGrade } from '../services/postGrade';
+import { PostPipeline } from './PostPipeline';
 import { createBowlerClock } from '../services/bowlerTimeline';
 import { ReplayRecorder, buildReplaySnapshot, type ReplaySnapshot } from '../services/replayRecorder';
 import { getIdealShotLean } from '../data/coaching';
@@ -191,6 +193,7 @@ export const Scene: React.FC<SceneProps> = ({
   const adaptive = useMemo(() => new AdaptiveQuality(), []);
   const [qualityTier, setQualityTier] = useState<QualityTier>(() => resolveQualitySettings(initialSearch, adaptive.tier).tier);
   const qualitySettings = resolveQualitySettings(initialSearch, qualityTier);
+  const postGrade = resolvePostGrade(qualitySettings.tier, lightingPreset, initialSearch);
 
   const handleHit = (vel: Vector3, pos: Vector3, quality: number) => {
     const speed = vel.length() * 3.6; // km/h
@@ -265,6 +268,7 @@ export const Scene: React.FC<SceneProps> = ({
       gl={{ alpha: true, antialias: true, stencil: false, powerPreference: 'high-performance' }}
     >
       <QualitySampler adaptive={adaptive} onTier={setQualityTier} />
+      {postGrade.enabled && <PostPipeline grade={postGrade} />}
       <PerspectiveCamera makeDefault position={[0, 1.8, 6]} fov={45} />
       <FollowCamRig
         triggerRef={followCamRef}
