@@ -48,6 +48,7 @@
     "verify:leather": "node scripts/verify-ball-leather.mjs",
     "verify:bat-craft": "node scripts/verify-bat-craft.mjs",
     "verify:post": "node scripts/verify-post-grade.mjs",
+    "verify:outfield": "node scripts/verify-outfield.mjs",
     "build:avatar-glb": "node scripts/build-avatar-glb.mjs"
   },
   "dependencies": {

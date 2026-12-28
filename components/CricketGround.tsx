@@ -9,6 +9,7 @@ import {
   THIRTY_YARD_RADIUS,
   creaseLines,
 } from '../services/groundLayout';
+import { INNER_CIRCLE_TINT, TURF_BAND_COLOR, TURF_BASE_COLOR, innerCircleRadiiPx, mownBandAt, turfRoughnessAt } from '../services/outfieldFinish';
 import {
   LED_BOARD_COUNT,
   LED_BOARD_HEIGHT_M,
@@ -46,14 +47,25 @@ function surfaceMap(turf: boolean) {
   canvas.height = 1024;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  ctx.fillStyle = turf ? '#3a6b35' : '#c8b07a';
+  ctx.fillStyle = turf ? TURF_BASE_COLOR : '#c8b07a';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (turf) {
-    const band = canvas.height * 5 / (2 * BOUNDARY_RADIUS);
-    ctx.fillStyle = '#406f39';
-    for (let y = 0; y < canvas.height; y += 2 * band) {
-      ctx.fillRect(0, y, canvas.width, band);
+    // Mown stripes, painted row by row so the albedo and the roughness map
+    // share one source of truth (mownBandAt).
+    ctx.fillStyle = TURF_BAND_COLOR;
+    for (let row = 0; row < canvas.height; row++) {
+      if (mownBandAt(row / canvas.height)) {
+        ctx.fillRect(0, row, canvas.width, 1);
+      }
     }
+    // Subtle white tint inside the 30-yard circle.
+    const { rx, ry } = innerCircleRadiiPx(canvas.width, canvas.height);
+    ctx.save();
+    ctx.fillStyle = INNER_CIRCLE_TINT;
+    ctx.beginPath();
+    ctx.ellipse(canvas.width / 2, canvas.height / 2, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   } else {
     // The live batter takes guard near world zero, not at the decorative end line.
     ctx.translate(canvas.width / 2, canvas.height * (0.5 + CREASE_Z / PITCH_LENGTH));
@@ -83,6 +95,24 @@ function surfaceMap(turf: boolean) {
   const map = new CanvasTexture(canvas);
   map.colorSpace = SRGBColorSpace;
   return map;
+}
+
+/** Roughness counterpart of the mown albedo stripes: one grey row per turf
+ * row, mown bands slightly shinier than the base. A data map, so no colour
+ * space is set on the texture. */
+function paintTurfRoughness(): CanvasTexture | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const rows = 256;
+  for (let row = 0; row < rows; row++) {
+    const g = Math.round(turfRoughnessAt(row / (rows - 1)) * 255);
+    ctx.fillStyle = `rgb(${g}, ${g}, ${g})`;
+    ctx.fillRect(0, row, 64, 1);
+  }
+  return new CanvasTexture(canvas);
 }
 
 /**
@@ -176,9 +206,10 @@ function paintChalk(): CanvasTexture | null {
 export const CricketGround: React.FC = () => {
   const [turf, clay] = useMemo(() => new URLSearchParams(location.search).get('surface') === 'off'
     ? [null, null] : [surfaceMap(true), surfaceMap(false)], []);
+  const turfRough = useMemo(() => paintTurfRoughness(), []);
   const [ropeMap, ledMap] = useMemo(() => [paintRopeBraid(), paintLedStrip()], []);
   const chalkMap = useMemo(() => paintChalk(), []);
-  useEffect(() => () => { turf?.dispose(); clay?.dispose(); ropeMap?.dispose(); ledMap?.dispose(); chalkMap?.dispose(); }, [turf, clay, ropeMap, ledMap, chalkMap]);
+  useEffect(() => () => { turf?.dispose(); clay?.dispose(); turfRough?.dispose(); ropeMap?.dispose(); ledMap?.dispose(); chalkMap?.dispose(); }, [turf, clay, turfRough, ropeMap, ledMap, chalkMap]);
   const ledMaterial = useRef<MeshStandardMaterial>(null);
   useFrame((state) => {
     if (ledMap) ledMap.offset.x = ledScrollOffset(state.clock.elapsedTime);
@@ -189,7 +220,7 @@ export const CricketGround: React.FC = () => {
       {/* 65 m oval/round turf */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
         <circleGeometry args={[BOUNDARY_RADIUS, TURF_SEGMENTS]} />
-        <meshStandardMaterial map={turf} color={turf ? 'white' : '#3a6b35'} roughness={0.92} metalness={0} />
+        <meshStandardMaterial map={turf} color={turf ? 'white' : TURF_BASE_COLOR} roughnessMap={turfRough} roughness={1} metalness={0} />
       </mesh>
 
       {/* 20.12 m x 3.05 m pitch strip along z, sitting just above turf */}
