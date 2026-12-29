@@ -256,4 +256,18 @@ await check('10 package.json registers verify:lighting', async () => {
   );
 });
 
+await check('11 shadow map mode is PCFShadowMap (three r187)', async () => {
+  const scene = await fs.readFile(path.join(root, 'components', 'Scene.tsx'), 'utf8');
+  assert(
+    /shadows\s*=\s*["']percentage["']/.test(scene),
+    'Scene.tsx does not pass shadows=percentage to Canvas',
+  );
+  assert(
+    !/^\s*shadows\s*$/m.test(scene),
+    'Scene.tsx still passes a bare boolean shadows prop on its own line',
+  );
+  const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
+  assert.equal(pkg.dependencies.three, '0.187.0', 'package.json does not pin three to exactly 0.187.0');
+});
+
 process.exitCode = failures ? 1 : 0;
