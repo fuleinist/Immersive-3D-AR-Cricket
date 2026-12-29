@@ -263,7 +263,8 @@ export const Scene: React.FC<SceneProps> = ({
     // for a barely-perceptible edge difference with antialiasing on. Stencil
     // is unused by this scene; high-performance nudges discrete GPUs on.
     <Canvas
-      shadows
+      // PCFSoftShadowMap was removed in three r186.
+      shadows="percentage"
       dpr={[1, qualitySettings.dprCap]}
       gl={{ alpha: true, antialias: true, stencil: false, powerPreference: 'high-performance' }}
     >
