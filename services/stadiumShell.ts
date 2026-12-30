@@ -23,6 +23,49 @@ export const STADIUM_RIM_COLOR = '#1e2a33';
 /** Roughness of the rim wall material, in [0, 1]. */
 export const STADIUM_RIM_ROUGHNESS = 0.95;
 
+/** Number of seating tiers above the rim wall. */
+export const STADIUM_STAND_TIERS = 3;
+/** Inner radius of the first stand tier in metres: the rim wall top edge. */
+export const STADIUM_STAND_START_RADIUS_M = 84;
+/** Radial run of one seating tier in metres. */
+export const STADIUM_STAND_DEPTH_M = 2.4;
+/** Vertical rise of one seating tier in metres. */
+export const STADIUM_STAND_RISE_M = 1.5;
+/** Height of the bottom of the first stand tier in metres: the rim wall top. */
+export const STADIUM_STAND_BASE_Y_M = 3.2;
+/** Colour of the stand seating surface. */
+export const STADIUM_STAND_COLOR = '#26333f';
+/** Roughness of the stand material, in [0, 1]. */
+export const STADIUM_STAND_ROUGHNESS = 0.92;
+/** Radial segments of a stand ring. */
+export const STADIUM_STAND_SEGMENTS = 48;
+
+/** One seating tier: a sloped ring behind the rim wall. */
+export interface StandTier {
+  index: number;
+  innerRadiusM: number;
+  outerRadiusM: number;
+  baseYM: number;
+  topYM: number;
+}
+
+/** The stand tiers, bottom to top. Tier i starts where tier i-1 ends. */
+export function stadiumStandTiers(): StandTier[] {
+  const tiers: StandTier[] = [];
+  for (let i = 0; i < STADIUM_STAND_TIERS; i++) {
+    const innerRadiusM = STADIUM_STAND_START_RADIUS_M + i * STADIUM_STAND_DEPTH_M;
+    const baseYM = STADIUM_STAND_BASE_Y_M + i * STADIUM_STAND_RISE_M;
+    tiers.push({
+      index: i,
+      innerRadiusM,
+      outerRadiusM: innerRadiusM + STADIUM_STAND_DEPTH_M,
+      baseYM,
+      topYM: baseYM + STADIUM_STAND_RISE_M,
+    });
+  }
+  return tiers;
+}
+
 /** Number of floodlight towers around the stadium. */
 export const FLOODLIGHT_COUNT = 4;
 

@@ -89,6 +89,15 @@ const {
   floodlightTowers,
   floodlightLamps,
   floodlightLampGlow,
+  STADIUM_STAND_TIERS,
+  STADIUM_STAND_START_RADIUS_M,
+  STADIUM_STAND_DEPTH_M,
+  STADIUM_STAND_RISE_M,
+  STADIUM_STAND_BASE_Y_M,
+  STADIUM_STAND_COLOR,
+  STADIUM_STAND_ROUGHNESS,
+  STADIUM_STAND_SEGMENTS,
+  stadiumStandTiers,
 } = await loadModule('services/stadiumShell.ts');
 
 let failures = 0;
@@ -311,6 +320,78 @@ await check('10 package.json registers verify:stadium', async () => {
     'node scripts/verify-stadium-shell.mjs',
     'package.json does not register verify:stadium',
   );
+});
+
+await check('11 stand constants', async () => {
+  assert.equal(STADIUM_STAND_TIERS, 3, 'stand tier count is not 3');
+  assert.equal(
+    STADIUM_STAND_START_RADIUS_M,
+    STADIUM_RIM_RADIUS_M,
+    'stand start radius does not equal the rim radius',
+  );
+  assert(STADIUM_STAND_DEPTH_M > 0, 'stand depth is not positive');
+  assert(STADIUM_STAND_RISE_M > 0, 'stand rise is not positive');
+  assert.equal(
+    STADIUM_STAND_BASE_Y_M,
+    STADIUM_RIM_HEIGHT_M,
+    'stand base height does not equal the rim height',
+  );
+  assert(isHex(STADIUM_STAND_COLOR), `stand colour ${STADIUM_STAND_COLOR} is not a hex colour`);
+  assert.equal(STADIUM_STAND_COLOR, '#26333f', 'stand colour is not #26333f');
+  assert(
+    STADIUM_STAND_ROUGHNESS >= 0 && STADIUM_STAND_ROUGHNESS <= 1,
+    `stand roughness ${STADIUM_STAND_ROUGHNESS} is outside [0, 1]`,
+  );
+  assert(STADIUM_STAND_SEGMENTS > 0, 'stand segment count is not positive');
+});
+
+await check('12 stadiumStandTiers geometry', async () => {
+  const tiers = stadiumStandTiers();
+  assert.equal(tiers.length, STADIUM_STAND_TIERS, `expected ${STADIUM_STAND_TIERS} tiers, got ${tiers.length}`);
+  assert.equal(tiers[0].innerRadiusM, STADIUM_STAND_START_RADIUS_M, 'first tier inner radius is not the start radius');
+
+  let previousOuter = STADIUM_STAND_START_RADIUS_M;
+  for (let i = 0; i < tiers.length; i++) {
+    const tier = tiers[i];
+    assert.equal(tier.index, i, `tier ${i} has index ${tier.index}`);
+    for (const value of [tier.innerRadiusM, tier.outerRadiusM, tier.baseYM, tier.topYM]) {
+      assert(Number.isFinite(value), `tier ${i} has a non-finite field`);
+    }
+    closeTo(tier.innerRadiusM, STADIUM_STAND_START_RADIUS_M + i * STADIUM_STAND_DEPTH_M, 1e-9, `tier ${i} inner radius`);
+    closeTo(tier.outerRadiusM, tier.innerRadiusM + STADIUM_STAND_DEPTH_M, 1e-9, `tier ${i} outer radius`);
+    closeTo(tier.baseYM, STADIUM_STAND_BASE_Y_M + i * STADIUM_STAND_RISE_M, 1e-9, `tier ${i} base y`);
+    closeTo(tier.topYM, tier.baseYM + STADIUM_STAND_RISE_M, 1e-9, `tier ${i} top y`);
+    closeTo(tier.innerRadiusM, previousOuter, 1e-9, `tier ${i} inner radius does not continue the previous outer radius`);
+    assert(tier.outerRadiusM > tier.innerRadiusM, `tier ${i} radii are not strictly increasing`);
+    assert(tier.topYM > tier.baseYM, `tier ${i} does not rise`);
+    if (i > 0) {
+      assert(tier.outerRadiusM > tiers[i - 1].outerRadiusM, `tier ${i} outer radius does not exceed tier ${i - 1}`);
+    }
+    previousOuter = tier.outerRadiusM;
+  }
+
+  const last = tiers[tiers.length - 1];
+  closeTo(
+    last.outerRadiusM,
+    STADIUM_STAND_START_RADIUS_M + STADIUM_STAND_TIERS * STADIUM_STAND_DEPTH_M,
+    1e-9,
+    'last tier outer radius',
+  );
+});
+
+await check('13 StadiumShell.tsx stand wiring', async () => {
+  const text = await fs.readFile(path.join(root, 'components', 'StadiumShell.tsx'), 'utf8');
+  for (const needle of [
+    'stadiumStandTiers().map',
+    'STADIUM_STAND_COLOR',
+    'STADIUM_STAND_ROUGHNESS',
+    'STADIUM_STAND_SEGMENTS',
+    'tier.outerRadiusM',
+    'tier.innerRadiusM',
+    'side={BackSide}',
+  ]) {
+    assert(text.includes(needle), `StadiumShell.tsx is missing ${needle}`);
+  }
 });
 
 process.exitCode = failures ? 1 : 0;

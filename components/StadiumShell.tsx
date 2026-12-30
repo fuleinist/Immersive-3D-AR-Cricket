@@ -6,6 +6,10 @@ import {
   STADIUM_RIM_HEIGHT_M,
   STADIUM_RIM_COLOR,
   STADIUM_RIM_ROUGHNESS,
+  stadiumStandTiers,
+  STADIUM_STAND_COLOR,
+  STADIUM_STAND_ROUGHNESS,
+  STADIUM_STAND_SEGMENTS,
   FLOODLIGHT_POLE_HEIGHT_M,
   FLOODLIGHT_POLE_RADIUS_M,
   FLOODLIGHT_POLE_COLOR,
@@ -43,6 +47,27 @@ export const StadiumShell: React.FC<StadiumShellProps> = ({ lighting = 'daylight
         <cylinderGeometry args={[STADIUM_RIM_RADIUS_M, STADIUM_RIM_BASE_RADIUS_M, STADIUM_RIM_HEIGHT_M, 64, 1, true]} />
         <meshStandardMaterial color={STADIUM_RIM_COLOR} roughness={STADIUM_RIM_ROUGHNESS} metalness={0} side={BackSide} />
       </mesh>
+      {/* Tiered stands: one open sloped ring per tier behind the rim wall. */}
+      {stadiumStandTiers().map((tier) => (
+        <mesh key={`stand-${tier.index}`} position={[0, (tier.baseYM + tier.topYM) / 2, 0]}>
+          <cylinderGeometry
+            args={[
+              tier.outerRadiusM,
+              tier.innerRadiusM,
+              tier.topYM - tier.baseYM,
+              STADIUM_STAND_SEGMENTS,
+              1,
+              true,
+            ]}
+          />
+          <meshStandardMaterial
+            color={STADIUM_STAND_COLOR}
+            roughness={STADIUM_STAND_ROUGHNESS}
+            metalness={0}
+            side={BackSide}
+          />
+        </mesh>
+      ))}
       {/* Floodlight towers on the four diagonals, each yawed to face the centre. */}
       {floodlightTowers().map((tower, index) => (
         <group key={index} position={[tower.x, 0, tower.z]} rotation={[0, Math.atan2(-tower.x, -tower.z), 0]}>
