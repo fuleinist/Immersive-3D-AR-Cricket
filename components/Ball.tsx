@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useSphere } from '@react-three/cannon';
 import { useFrame } from '@react-three/fiber';
-import { CanvasTexture, SRGBColorSpace, Vector3 } from 'three';
+import { CanvasTexture, NoColorSpace, SRGBColorSpace, Vector3 } from 'three';
 import { GameState, DeliveryScript } from '../types';
 import {
   BatFrameState,
@@ -40,6 +40,7 @@ import {
   BALL_STITCH_LENGTH_PX,
   BALL_STITCH_TILT_RAD,
   BALL_STITCH_WIDTH_PX,
+  leatherNormalAt,
   leatherRoughness,
   scuffAmount,
   seamStitchTilt,
@@ -72,8 +73,9 @@ interface BallProps {
   clock: BowlerClock;
 }
 
-/** Two canvas maps for the ball: a stitched leather albedo atlas and a roughness
- *  map whose lower half is scuffed and whose upper half is polished. */
+/** Three canvas maps for the ball: a stitched leather albedo atlas, a roughness
+ *  map whose lower half is scuffed and whose upper half is polished, and a
+ *  tangent-space normal map that raises the equator seam and the stitches. */
 function paintBallLeather() {
   const canvas = document.createElement('canvas');
   canvas.width = BALL_LEATHER_WIDTH;
@@ -83,7 +85,11 @@ function paintBallLeather() {
   rough.width = BALL_LEATHER_WIDTH;
   rough.height = BALL_LEATHER_HEIGHT;
   const rctx = rough.getContext('2d');
-  if (!ctx || !rctx) return null;
+  const normalCanvas = document.createElement('canvas');
+  normalCanvas.width = BALL_LEATHER_WIDTH;
+  normalCanvas.height = BALL_LEATHER_HEIGHT;
+  const nctx = normalCanvas.getContext('2d');
+  if (!ctx || !rctx || !nctx) return null;
 
   for (let y = 0; y < BALL_LEATHER_HEIGHT; y++) {
     const v = (y + 0.5) / BALL_LEATHER_HEIGHT;
@@ -108,9 +114,34 @@ function paintBallLeather() {
     ctx.restore();
   }
 
+  // Tangent-space normals from the relief field: one central-difference
+  // sample per texel, encoded as (component * 0.5 + 0.5) * 255. The blue
+  // channel is the z component; alpha stays fully opaque.
+  const normalImage = nctx.createImageData(BALL_LEATHER_WIDTH, BALL_LEATHER_HEIGHT);
+  const pixels = normalImage.data;
+  for (let y = 0; y < BALL_LEATHER_HEIGHT; y++) {
+    const v = (y + 0.5) / BALL_LEATHER_HEIGHT;
+    for (let x = 0; x < BALL_LEATHER_WIDTH; x++) {
+      const n = leatherNormalAt((x + 0.5) / BALL_LEATHER_WIDTH, v);
+      const i = (y * BALL_LEATHER_WIDTH + x) * 4;
+      pixels[i] = Math.round((n.x * 0.5 + 0.5) * 255);
+      pixels[i + 1] = Math.round((n.y * 0.5 + 0.5) * 255);
+      pixels[i + 2] = Math.round((n.z * 0.5 + 0.5) * 255);
+      pixels[i + 3] = 255;
+    }
+  }
+  nctx.putImageData(normalImage, 0, 0);
+
   const map = new CanvasTexture(canvas);
   map.colorSpace = SRGBColorSpace;
-  return { map, roughnessMap: new CanvasTexture(rough) };
+  const leatherMaps = {
+    map,
+    roughnessMap: new CanvasTexture(rough),
+    normalMap: new CanvasTexture(normalCanvas),
+  };
+  // Normal maps are linear data, not sRGB colour.
+  leatherMaps.normalMap.colorSpace = NoColorSpace;
+  return leatherMaps;
 }
 
 export const Ball: React.FC<BallProps> = ({
@@ -179,6 +210,7 @@ export const Ball: React.FC<BallProps> = ({
   useEffect(() => () => {
     leather?.map.dispose();
     leather?.roughnessMap.dispose();
+    leather?.normalMap.dispose();
   }, [leather]);
 
   const hasHitRef = useRef(false);
@@ -384,6 +416,7 @@ export const Ball: React.FC<BallProps> = ({
         color={leather ? 'white' : BALL_LEATHER_COLOR}
         map={leather?.map}
         roughnessMap={leather?.roughnessMap}
+        normalMap={leather?.normalMap}
         roughness={leather ? 1 : 0.3}
         metalness={0.2}
       />
